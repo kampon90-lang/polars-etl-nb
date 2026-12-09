@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Polars ETL Notebook</title>
+  <style>
+    :root {
+      --bg-main: #0f1117;
+      --bg-panel: #171b24;
+      --bg-editor: #12151d;
+      --bg-header: #1d2230;
+      --border: #2a3142;
+      --border-focus: #4f8cff;
+      --text-main: #e6edf3;
+      --text-muted: #8b949e;
+      --accent: #4f8cff;
+      --accent-hover: #6ba0ff;
+      --success: #2ea043;
+      --warning: #d29922;
+      --danger: #f85149;
+      --font-ui: "Sarabun", "Noto Sans Thai", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg-main);
+      color: var(--text-main);
+      font-family: var(--font-ui);
+      line-height: 1.5;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 24px;
+      background: rgba(23, 27, 36, 0.95);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.1rem;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--bg-header);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--success);
+    }
+
+    .status-pill.busy .status-dot { background: var(--warning); }
+    .status-pill.error .status-dot { background: var(--danger); }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    button {
+      font-family: var(--font-ui);
+      font-size: 0.85rem;
+      font-weight: 500;
+      color: var(--text-main);
+      background: var(--bg-header);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 12px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    button:hover:not(:disabled) {
+      background: #262d3f;
+      border-color: #3d4760;
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    button.danger:hover:not(:disabled) {
+      border-color: var(--danger);
+      color: #ff7b72;
+    }
+
+    .container {
+      max-width: 1220px;
+      margin: 24px auto 80px;
+      padding: 0 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .cell {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      transition: border-color 0.15s;
+    }
+
+    .cell:focus-within {
+      border-color: var(--border-focus);
+    }
+
+    .cell-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 12px;
+      background: var(--bg-header);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .cell-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+
+    .exec-count {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .cell-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .cell-actions button {
+      padding: 3px 9px;
+      font-size: 0.78rem;
+    }
+
+    .code-editor {
+      width: 100%;
+      min-height: 76px;
+      padding: 12px 14px;
+      background: var(--bg-editor);
+      color: #f0f6fc;
+      border: none;
+      outline: none;
+      resize: vertical;
+      font-family: var(--font-mono);
+      font-size: 0.9rem;
+      line-height: 1.55;
+      tab-size: 4;
+      display: block;
+    }
+
+    .cell-output {
+      border-top: 1px solid var(--border);
+      padding: 12px 14px;
+      background: #131720;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .cell-output:empty {
+      display: none;
+    }
+
+    .stream-box {
+      margin: 0;
+      padding: 10px 12px;
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.84rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: #0d1017;
+      border: 1px solid var(--border);
+    }
+
+    .stream-stderr {
+      border-color: rgba(210, 153, 34, 0.5);
+      color: #f2cc60;
+    }
+
+    .stream-error {
+      border-color: rgba(248, 81, 73, 0.55);
+      background: rgba(248, 81, 73, 0.08);
+      color: #ffa198;
+    }
+
+    .lazy-warning {
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: rgba(210, 153, 34, 0.12);
+      border: 1px solid rgba(210, 153, 34, 0.5);
+      color: #f2cc60;
+      font-size: 0.88rem;
+    }
+
+    .df-summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 440px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+
+    table.df-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+      background: #0e121a;
+    }
+
+    table.df-table th,
+    table.df-table td {
+      padding: 7px 12px;
+      border-bottom: 1px solid #202636;
+      border-right: 1px solid #202636;
+      text-align: left;
+      white-space: nowrap;
+    }
+
+    table.df-table th {
+      position: sticky;
+      top: 0;
+      background: #1b2130;
+      z-index: 2;
+      vertical-align: top;
+    }
+
+    table.df-table tr:hover td {
+      background: #161c28;
+    }
+
+    .col-name {
+      font-weight: 600;
+      color: #f0f6fc;
+    }
+
+    .col-dtype {
+      display: block;
+      margin-top: 2px;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 400;
+      color: #79c0ff;
+    }
+
+    .row-idx {
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      text-align: right !important;
+      background: #121722;
+      width: 44px;
+    }
+
+    .num-cell {
+      text-align: right !important;
+      font-family: var(--font-mono);
+    }
+
+    .null-badge {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-style: italic;
+      color: #6e7681;
+    }
+
+    .footer-add {
+      display: flex;
+      justify-content: center;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Polars ETL Notebook</h1>
+      <span id="kernelStatus" class="status-pill">
+        <span class="status-dot"></span>
+        <span id="kernelStatusText">พร้อมทำงาน (pl โหลดไว้แล้ว)</span>
+      </span>
+    </div>
+    <div class="toolbar">
+      <button onclick="addCell()">+ เพิ่ม Cell</button>
+      <button class="primary" id="btnRunAll" onclick="runAllCells()">▶ Run All</button>
+      <button class="danger" onclick="resetKernel()">↻ Reset Kernel</button>
+      <button onclick="saveNotebook()">💾 Save (.json)</button>
+      <button onclick="document.getElementById('fileInput').click()">📂 Load (.json)</button>
+      <input id="fileInput" type="file" accept=".json,application/json" style="display:none" onchange="loadNotebook(event)" />
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="notebookCells"></div>
+    <div class="footer-add">
+      <button onclick="addCell()">+ เพิ่ม Cell ด้านล่าง</button>
+    </div>
+  </main>
+
+  <script>
+    let cells = [];
+    let isBusy = false;
+
+    const DEFAULT_CELLS = [
+      {
+        code: `# Polars ถูก import เป็น pl ไว้ให้พร้อมใช้แล้ว (กด Shift + Enter เพื่อรัน)\ndf = pl.DataFrame({\n    "รหัสพนักงาน": ["EMP-001", "EMP-002", "EMP-003", "EMP-004"],\n    "ชื่อ-นามสกุล": ["สมชาย ใจดี", "วิภาวี รักงาน", "กิตติพงศ์ สายดาต้า", "พิมพ์ชนก สุขสันต์"],\n    "แผนก": ["Data Engineering", "Finance", "Data Engineering", "Marketing"],\n    "เงินเดือน": [65000, 52000, 78000, None],\n})\ndf`
+      },
+      {
+        code: `# ทดสอบใช้ตัวแปร df ต่อข้าม Cell เพื่อทำ ETL\nsummary = (\n    df.with_columns(pl.col("เงินเดือน").fill_null(50000))\n      .group_by("แผนก")\n      .agg([\n          pl.len().alias("จำนวนคน"),\n          pl.col("เงินเดือน").mean().round(2).alias("เงินเดือนเฉลี่ย"),\n          pl.col("เงินเดือน").sum().alias("รวมเงินเดือน"),\n      ])\n      .sort("รวมเงินเดือน", descending=True)\n)\nsummary`
+      }
+    ];
+
+    function genId() {
+      return "cell_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+    }
+
+    function setStatus(state, text) {
+      const pill = document.getElementById("kernelStatus");
+      const label = document.getElementById("kernelStatusText");
+      pill.className = "status-pill" + (state ? " " + state : "");
+      label.textContent = text;
+    }
+
+    function autoResize(textarea) {
+      textarea.style.height = "auto";
+      textarea.style.height = Math.max(76, textarea.scrollHeight) + "px";
+    }
+
+    function isNumericDtype(dtype) {
+      return /^(Int|UInt|Float|Decimal)/i.test(dtype);
+    }
+
+    function createCellDOM(cellObj) {
+      const wrapper = document.createElement("div");
+      wrapper.className = "cell";
+      wrapper.id = cellObj.id;
+
+      const header = document.createElement("div");
+      header.className = "cell-header";
+
+      const meta = document.createElement("div");
+      meta.className = "cell-meta";
+      const execBadge = document.createElement("span");
+      execBadge.className = "exec-count";
+      execBadge.textContent = cellObj.execCount ? `[${cellObj.execCount}]` : "[ ]";
+      const timingSpan = document.createElement("span");
+      timingSpan.className = "exec-time";
+      timingSpan.textContent = cellObj.elapsedMs != null ? `${cellObj.elapsedMs} ms` : "";
+      meta.appendChild(execBadge);
+      meta.appendChild(timingSpan);
+
+      const actions = document.createElement("div");
+      actions.className = "cell-actions";
+
+      const btnRun = document.createElement("button");
+      btnRun.className = "primary";
+      btnRun.textContent = "▶ Run";
+      btnRun.title = "Shift + Enter";
+      btnRun.onclick = () => runCell(cellObj.id, false);
+
+      const btnUp = document.createElement("button");
+      btnUp.textContent = "↑";
+      btnUp.title = "เลื่อนขึ้น";
+      btnUp.onclick = () => moveCell(cellObj.id, -1);
+
+      const btnDown = document.createElement("button");
+      btnDown.textContent = "↓";
+      btnDown.title = "เลื่อนลง";
+      btnDown.onclick = () => moveCell(cellObj.id, 1);
+
+      const btnAddBelow = document.createElement("button");
+      btnAddBelow.textContent = "+ แทรก";
+      btnAddBelow.title = "แทรก Cell ด้านล่าง";
+      btnAddBelow.onclick = () => addCellAfter(cellObj.id);
+
+      const btnDel = document.createElement("button");
+      btnDel.className = "danger";
+      btnDel.textContent = "ลบ";
+      btnDel.onclick = () => deleteCell(cellObj.id);
+
+      actions.append(btnRun, btnUp, btnDown, btnAddBelow, btnDel);
+      header.append(meta, actions);
+
+      const editor = document.createElement("textarea");
+      editor.className = "code-editor";
+      editor.spellcheck = false;
+      editor.placeholder = "# เขียนโค้ด Python + Polars ที่นี่ (กด Shift + Enter เพื่อรัน)...";
+      editor.value = cellObj.code;
+
+      editor.addEventListener("input", () => {
+        cellObj.code = editor.value;
+        autoResize(editor);
+      });
+
+      editor.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && e.shiftKey) {
+          e.preventDefault();
+          runCell(cellObj.id, true);
+        } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          runCell(cellObj.id, false);
+        } else if (e.key === "Tab") {
+          e.preventDefault();
+          const start = editor.selectionStart;
+          const end = editor.selectionEnd;
+          editor.value = editor.value.substring(0, start) + "    " + editor.value.substring(end);
+          editor.selectionStart = editor.selectionEnd = start + 4;
+          cellObj.code = editor.value;
+        }
+      });
+
+      const output = document.createElement("div");
+      output.className = "cell-output";
+      if (cellObj.lastResponse) {
+        renderOutputInto(output, cellObj.lastResponse);
+      }
+
+      wrapper.append(header, editor, output);
+      requestAnimationFrame(() => autoResize(editor));
+      return wrapper;
+    }
+
+    function renderAllCells() {
+      const root = document.getElementById("notebookCells");
+      root.innerHTML = "";
+      cells.forEach((cell) => {
+        root.appendChild(createCellDOM(cell));
+      });
+    }
+
+    function renderDataFrameTable(result) {
+      const container = document.createElement("div");
+
+      const summary = document.createElement("div");
+      summary.className = "df-summary";
+      const [rowsCount, colsCount] = result.shape;
+      let label = `Polars DataFrame — ${rowsCount.toLocaleString()} แถว × ${colsCount.toLocaleString()} คอลัมน์`;
+      if (result.truncated) {
+        label += ` (แสดงตัวอย่าง ${result.preview_limit} แถวแรก)`;
+      }
+      summary.textContent = label;
+      container.appendChild(summary);
+
+      const wrap = document.createElement("div");
+      wrap.className = "table-wrap";
+      wrap.style.marginTop = "6px";
+
+      const table = document.createElement("table");
+      table.className = "df-table";
+
+      const thead = document.createElement("thead");
+      const headRow = document.createElement("tr");
+
+      const thIdx = document.createElement("th");
+      thIdx.className = "row-idx";
+      thIdx.textContent = "#";
+      headRow.appendChild(thIdx);
+
+      const numericCols = result.dtypes.map(isNumericDtype);
+
+      result.columns.forEach((col, i) => {
+        const th = document.createElement("th");
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "col-name";
+        nameSpan.textContent = col;
+
+        const dtypeSpan = document.createElement("span");
+        dtypeSpan.className = "col-dtype";
+        dtypeSpan.textContent = result.dtypes[i] || "";
+
+        th.append(nameSpan, dtypeSpan);
+        headRow.appendChild(th);
+      });
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+
+      const tbody = document.createElement("tbody");
+      result.rows.forEach((row, rIdx) => {
+        const tr = document.createElement("tr");
+        const tdIdx = document.createElement("td");
+        tdIdx.className = "row-idx";
+        tdIdx.textContent = rIdx;
+        tr.appendChild(tdIdx);
+
+        row.forEach((val, cIdx) => {
+          const td = document.createElement("td");
+          if (numericCols[cIdx]) {
+            td.classList.add("num-cell");
+          }
+          if (val === null || val === undefined) {
+            const nullSpan = document.createElement("span");
+            nullSpan.className = "null-badge";
+            nullSpan.textContent = "null";
+            td.appendChild(nullSpan);
+          } else if (typeof val === "object") {
+            td.textContent = JSON.stringify(val);
+          } else {
+            td.textContent = String(val);
+          }
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      container.appendChild(wrap);
+      return container;
+    }
+
+    function renderLazyFrame(result) {
+      const container = document.createElement("div");
+
+      const warn = document.createElement("div");
+      warn.className = "lazy-warning";
+      warn.textContent = "⚠️ " + result.warning;
+      container.appendChild(warn);
+
+      const wrap = document.createElement("div");
+      wrap.className = "table-wrap";
+      wrap.style.marginTop = "8px";
+
+      const table = document.createElement("table");
+      table.className = "df-table";
+      const thead = document.createElement("thead");
+      const trHead = document.createElement("tr");
+      ["ลำดับ", "ชื่อคอลัมน์ (Schema)", "ชนิดข้อมูล (DataType)"].forEach((title) => {
+        const th = document.createElement("th");
+        th.textContent = title;
+        trHead.appendChild(th);
+      });
+      thead.appendChild(trHead);
+      table.appendChild(thead);
+
+      const tbody = document.createElement("tbody");
+      result.columns.forEach((col, idx) => {
+        const tr = document.createElement("tr");
+        const tdIdx = document.createElement("td");
+        tdIdx.className = "row-idx";
+        tdIdx.textContent = idx;
+
+        const tdCol = document.createElement("td");
+        tdCol.textContent = col;
+
+        const tdType = document.createElement("td");
+        tdType.style.fontFamily = "var(--font-mono)";
+        tdType.style.color = "#79c0ff";
+        tdType.textContent = result.dtypes[idx] || "";
+
+        tr.append(tdIdx, tdCol, tdType);
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      container.appendChild(wrap);
+      return container;
+    }
+
+    function renderOutputInto(outputEl, data) {
+      outputEl.innerHTML = "";
+
+      if (data.stdout) {
+        const pre = document.createElement("pre");
+        pre.className = "stream-box";
+        pre.textContent = data.stdout;
+        outputEl.appendChild(pre);
+      }
+
+      if (data.stderr) {
+        const pre = document.createElement("pre");
+        pre.className = "stream-box stream-stderr";
+        pre.textContent = data.stderr;
+        outputEl.appendChild(pre);
+      }
+
+      if (data.error) {
+        const pre = document.createElement("pre");
+        pre.className = "stream-box stream-error";
+        pre.textContent = data.error;
+        outputEl.appendChild(pre);
+      }
+
+      if (data.result) {
+        if (data.result.kind === "dataframe") {
+          outputEl.appendChild(renderDataFrameTable(data.result));
+        } else if (data.result.kind === "lazyframe") {
+          outputEl.appendChild(renderLazyFrame(data.result));
+        } else if (data.result.kind === "text") {
+          const pre = document.createElement("pre");
+          pre.className = "stream-box";
+          pre.textContent = data.result.text;
+          outputEl.appendChild(pre);
+        }
+      }
+    }
+
+    function addCell(initialCode = "") {
+      const cell = { id: genId(), code: initialCode, execCount: null, elapsedMs: null, lastResponse: null };
+      cells.push(cell);
+      const root = document.getElementById("notebookCells");
+      const dom = createCellDOM(cell);
+      root.appendChild(dom);
+      dom.querySelector("textarea").focus();
+      return cell;
+    }
+
+    function addCellAfter(targetId) {
+      const idx = cells.findIndex((c) => c.id === targetId);
+      const cell = { id: genId(), code: "", execCount: null, elapsedMs: null, lastResponse: null };
+      if (idx === -1) {
+        cells.push(cell);
+      } else {
+        cells.splice(idx + 1, 0, cell);
+      }
+      renderAllCells();
+      const dom = document.getElementById(cell.id);
+      if (dom) dom.querySelector("textarea").focus();
+      return cell;
+    }
+
+    function deleteCell(id) {
+      if (cells.length <= 1) {
+        cells[0].code = "";
+        cells[0].execCount = null;
+        cells[0].elapsedMs = null;
+        cells[0].lastResponse = null;
+        renderAllCells();
+        return;
+      }
+      cells = cells.filter((c) => c.id !== id);
+      renderAllCells();
+    }
+
+    function moveCell(id, delta) {
+      const idx = cells.findIndex((c) => c.id === id);
+      const nextIdx = idx + delta;
+      if (idx < 0 || nextIdx < 0 || nextIdx >= cells.length) return;
+      const [moved] = cells.splice(idx, 1);
+      cells.splice(nextIdx, 0, moved);
+      renderAllCells();
+      const dom = document.getElementById(id);
+      if (dom) dom.querySelector("textarea").focus();
+    }
+
+    async function runCell(id, moveNext = false) {
+      if (isBusy) return false;
+      const idx = cells.findIndex((c) => c.id === id);
+      if (idx === -1) return false;
+
+      const cell = cells[idx];
+      const dom = document.getElementById(id);
+      const execBadge = dom.querySelector(".exec-count");
+      const timeBadge = dom.querySelector(".exec-time");
+      const outputEl = dom.querySelector(".cell-output");
+
+      isBusy = true;
+      execBadge.textContent = "[*]";
+      timeBadge.textContent = "กำลังรัน...";
+      setStatus("busy", "กำลังประมวลผล...");
+
+      let succeeded = false;
+      try {
+        const res = await fetch("/api/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: cell.code })
+        });
+        const data = await res.json();
+
+        cell.execCount = data.execution_count || "-";
+        cell.elapsedMs = data.elapsed_ms;
+        cell.lastResponse = data;
+
+        execBadge.textContent = `[${cell.execCount}]`;
+        timeBadge.textContent = data.elapsed_ms != null ? `${data.elapsed_ms} ms` : "";
+        renderOutputInto(outputEl, data);
+
+        succeeded = Boolean(data.ok);
+        setStatus(succeeded ? "" : "error", succeeded ? "พร้อมทำงาน" : "พบข้อผิดพลาดใน Cell");
+      } catch (err) {
+        execBadge.textContent = "[!]";
+        timeBadge.textContent = "";
+        const errData = { error: "เชื่อมต่อ Backend ไม่สำเร็จ: " + err.message };
+        cell.lastResponse = errData;
+        renderOutputInto(outputEl, errData);
+        setStatus("error", "การเชื่อมต่อขัดข้อง");
+      } finally {
+        isBusy = false;
+      }
+
+      if (moveNext) {
+        if (idx + 1 < cells.length) {
+          const nextDom = document.getElementById(cells[idx + 1].id);
+          if (nextDom) nextDom.querySelector("textarea").focus();
+        } else {
+          addCell();
+        }
+      }
+      return succeeded;
+    }
+
+    async function runAllCells() {
+      if (isBusy) return;
+      for (const cell of [...cells]) {
+        const ok = await runCell(cell.id, false);
+        if (!ok) break;
+      }
+    }
+
+    async function resetKernel() {
+      if (isBusy) return;
+      isBusy = true;
+      setStatus("busy", "กำลังรีเซ็ต Kernel...");
+      try {
+        const res = await fetch("/api/reset", { method: "POST" });
+        const data = await res.json();
+        if (data.ok) {
+          cells.forEach((c) => {
+            c.execCount = null;
+            c.elapsedMs = null;
+            c.lastResponse = null;
+          });
+          renderAllCells();
+          setStatus("", `รีเซ็ต Kernel สำเร็จ (Polars ${data.polars_version || ""})`);
+        } else {
+          setStatus("error", data.error || "รีเซ็ต Kernel ล้มเหลว");
+        }
+      } catch (err) {
+        setStatus("error", "รีเซ็ต Kernel ล้มเหลว: " + err.message);
+      } finally {
+        isBusy = false;
+      }
+    }
+
+    function saveNotebook() {
+      const payload = {
+        format: "polars-etl-notebook-v1",
+        saved_at: new Date().toISOString(),
+        cells: cells.map((c) => ({ code: c.code }))
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+      a.href = url;
+      a.download = `polars-notebook-${stamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    function loadNotebook(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (!parsed || !Array.isArray(parsed.cells)) {
+            alert("รูปแบบไฟล์ Notebook JSON ไม่ถูกต้อง");
+            return;
+          }
+          cells = parsed.cells.map((item) => ({
+            id: genId(),
+            code: typeof item.code === "string" ? item.code : "",
+            execCount: null,
+            elapsedMs: null,
+            lastResponse: null
+          }));
+          if (cells.length === 0) {
+            cells.push({ id: genId(), code: "", execCount: null, elapsedMs: null, lastResponse: null });
+          }
+          renderAllCells();
+          setStatus("", `โหลดไฟล์ ${file.name} สำเร็จ`);
+        } catch (err) {
+          alert("ไม่สามารถอ่านไฟล์ JSON ได้: " + err.message);
+        } finally {
+          event.target.value = "";
+        }
+      };
+      reader.readAsText(file, "UTF-8");
+    }
+
+    // เริ่มต้นสร้าง Cell ตัวอย่าง
+    cells = DEFAULT_CELLS.map((c) => ({
+      id: genId(),
+      code: c.code,
+      execCount: null,
+      elapsedMs: null,
+      lastResponse: null
+    }));
+    renderAllCells();
+  </script>
+</body>
+</html>
