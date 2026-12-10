@@ -1,0 +1,113 @@
+name: Build Single-Binary Polars Notebook (Windows / macOS / Linux)
+
+on:
+  # กดสั่งรันเองได้จากแท็บ Actions บนหน้าเว็บ GitHub
+  workflow_dispatch:
+  # หรือสร้าง GitHub Release อัตโนมัติเมื่อ Push Tag เช่น git tag v0.2.0 && git push origin v0.2.0
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.artifact_name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            binary_name: polars-etl-notebook.exe
+            artifact_name: polars-etl-notebook-windows-x86_64.exe
+
+          - os: macos-14
+            rust_target: aarch64-apple-darwin
+            binary_name: polars-etl-notebook
+            artifact_name: polars-etl-notebook-macos-arm64
+
+          - os: macos-13
+            rust_target: x86_64-apple-darwin
+            binary_name: polars-etl-notebook
+            artifact_name: polars-etl-notebook-macos-x86_64
+
+          - os: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            binary_name: polars-etl-notebook
+            artifact_name: polars-etl-notebook-linux-x86_64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Prepare Embedded Python 3.12 + Polars Runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ./scripts/setup_runtime.ps1
+
+      - name: Prepare Embedded Python 3.12 + Polars Runtime (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x ./scripts/setup_runtime.sh
+          ./scripts/setup_runtime.sh
+
+      - name: Compile Self-Contained Single Binary
+        run: cargo build --release --target ${{ matrix.rust_target }}
+
+      - name: Stage output binary
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "target/${{ matrix.rust_target }}/release/${{ matrix.binary_name }}" "dist/${{ matrix.artifact_name }}"
+          if [ "${{ runner.os }}" != "Windows" ]; then
+            chmod +x "dist/${{ matrix.artifact_name }}"
+          fi
+          ls -lh dist/
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist/${{ matrix.artifact_name }}
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all compiled binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Generate SHA256 Checksums
+        run: |
+          cd release_assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release with Single Binaries
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release_assets/*
