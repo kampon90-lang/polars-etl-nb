@@ -1,0 +1,24 @@
+# Format: <pip-package-name>  # import <module> [as <alias>]
+# - pip ignores anything after '#'
+# - Notebook automatically executes '# import ...' or '# from ... import ...' at startup
+# - Add '#' at the start of a line to disable a package
+
+# --- Core Data & ETL ---
+polars          # import polars as pl
+pandas          # import pandas as pd
+numpy           # import numpy as np
+pyarrow         # import pyarrow as pa
+fastexcel
+openpyxl
+black
+
+# --- Visualization & GIS ---
+altair          # import altair as alt
+geopandas       # import geopandas as gpd
+
+# --- Statistics, ML & Epidemiology ---
+scipy           # import scipy; from scipy import stats
+scikit-learn    # import sklearn
+statsmodels     # import statsmodels.api as sm; import statsmodels.formula.api as smf
+epiweeks        # from epiweeks import Week
+networkx        # import networkx as nx

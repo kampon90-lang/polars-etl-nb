@@ -9,6 +9,11 @@ $ErrorActionPreference = "Stop"
 $RootDir = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $WorkDir = Join-Path $RootDir ".runtime_build"
 $AssetsDir = Join-Path $RootDir "assets"
+$ReqFile = Join-Path $PSScriptRoot "requirements.txt"
+
+if (-not (Test-Path -LiteralPath $ReqFile)) {
+    throw "Missing $ReqFile - please create scripts/requirements.txt first"
+}
 
 New-Item -ItemType Directory -Force -Path $AssetsDir | Out-Null
 
@@ -41,12 +46,16 @@ $Headers = @{
     "Accept"     = "application/vnd.github+json"
     "User-Agent" = "polars-etl-notebook-builder"
 }
+if ($env:GITHUB_TOKEN) {
+    $Headers["Authorization"] = "Bearer $($env:GITHUB_TOKEN)"
+}
+
 $Release = Invoke-RestMethod -Uri "https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest" -Headers $Headers
 
 $Pattern = "^cpython-3\.12\.\d+\+\d+-$Target(?:-shared)?-install_only\.tar\.gz$"
 $Asset = $null
 
-for ($Page = 1; $Page -le 10; $Page++) {
+for ($Page = 1; $Page -le 15; $Page++) {
     $AssetsUrl = "https://api.github.com/repos/astral-sh/python-build-standalone/releases/$($Release.id)/assets?per_page=100&page=$Page"
     $PageAssets = Invoke-RestMethod -Uri $AssetsUrl -Headers $Headers
     if (-not $PageAssets -or $PageAssets.Count -eq 0) {
@@ -79,7 +88,7 @@ Remove-Item -LiteralPath $ArchivePath -Force
 $PythonDir = Join-Path $WorkDir "python"
 $PythonBin = Join-Path $PythonDir "python.exe"
 
-Write-Host "=== [3/6] Installing polars, fastexcel, openpyxl, black, altair, geopandas, scipy, scikit-learn (Isolated) ==="
+Write-Host "=== [3/6] Installing packages from scripts/requirements.txt (Isolated) ==="
 $OldPythonPath = $env:PYTHONPATH
 $OldPythonHome = $env:PYTHONHOME
 try {
@@ -89,11 +98,13 @@ try {
     $env:PYTHONIOENCODING = "utf-8"
     $env:PYTHONNOUSERSITE = "1"
 
-    & "$PythonBin" -I -m pip install --no-cache-dir --disable-pip-version-check `
-        polars fastexcel openpyxl black altair geopandas scipy scikit-learn pyarrow
+    & "$PythonBin" -I -m pip install --no-cache-dir --disable-pip-version-check -r "$ReqFile"
     if ($LASTEXITCODE -ne 0) {
-        throw "Failed to install Python packages"
+        throw "Failed to install Python packages from $ReqFile"
     }
+
+    # Bundle requirements.txt into python/ so worker.py can auto-import aliases at startup
+    Copy-Item -LiteralPath $ReqFile -Destination (Join-Path $PythonDir "requirements.txt") -Force
 
     $BuildToolsDir = Join-Path $WorkDir "build_tools"
     & "$PythonBin" -I -m pip install --no-cache-dir --disable-pip-version-check --target "$BuildToolsDir" zstandard
@@ -112,7 +123,6 @@ import sys
 python_dir = pathlib.Path(sys.argv[1])
 lib_dir = python_dir / "Lib"
 
-# ลบเฉพาะโฟลเดอร์ไม่จำเป็นของ Python stdlib (ห้ามแตะ tests/testing ใน site-packages)
 for folder in ("test", "tests", "tkinter", "idlelib", "turtledemo", "ensurepip"):
     target = lib_dir / folder
     if target.exists():
@@ -137,43 +147,55 @@ for root, dirs, files in os.walk(python_dir, topdown=True):
         throw "Failed to prune runtime files"
     }
 
-    Write-Host "=== [5/6] Verifying Polars + GIS + Altair + SciPy + Scikit-learn + Thai UTF-8 ==="
+    Write-Host "=== [5/6] Verifying all auto-imports in requirements.txt + Polars/GIS/PyArrow ==="
     $VerifyScript = Join-Path $WorkDir "verify_runtime.py"
     $VerifyPyCode = @'
-import polars as pl
-import pandas as pd
-import numpy as np
-import pyarrow as pa
-import geopandas as gpd
-import altair as alt
-import scipy
-import sklearn
-import fastexcel
-import openpyxl
+import ast
+import pathlib
+import sys
 
+req_path = pathlib.Path(sys.argv[1])
+ns = {}
+loaded = []
+
+for raw_line in req_path.read_text(encoding="utf-8").splitlines():
+    stripped = raw_line.strip()
+    if not stripped or stripped.startswith("#") or "#" not in raw_line:
+        continue
+    _, comment = raw_line.split("#", 1)
+    stmt = comment.strip()
+    if not (stmt.startswith("import ") or stmt.startswith("from ")):
+        continue
+    tree = ast.parse(stmt, mode="exec")
+    assert tree.body and all(isinstance(n, (ast.Import, ast.ImportFrom)) for n in tree.body), f"Invalid preload statement: {stmt}"
+    exec(compile(tree, "<verify-preload>", "exec"), ns)
+    loaded.append(stmt)
+
+print("Verified preloads:", ", ".join(loaded))
+
+import polars as pl
 col_dept = "\u0e15\u0e33\u0e1a\u0e25"
 col_qty = "\u0e08\u0e33\u0e19\u0e27\u0e19\u0e2a\u0e31\u0e15\u0e27\u0e4c"
 df = pl.DataFrame({col_dept: ["\u0e14\u0e2d\u0e19\u0e22\u0e32\u0e22\u0e2b\u0e19\u0e39", "\u0e01\u0e38\u0e22\u0e1a\u0e38\u0e23\u0e35"], col_qty: [120, 230]})
 assert df[col_qty].sum() == 350
 
-# Verify Polars <-> Pandas bridge via Pyarrow
-pdf = df.to_pandas()
-assert pl.from_pandas(pdf).height == 2
+if "pd" in ns and "pa" in ns:
+    pdf = df.to_pandas()
+    assert pl.from_pandas(pdf).height == 2
 
-gdf = gpd.GeoDataFrame(
-    {"name": ["test"]},
-    geometry=gpd.points_from_xy([99.937], [12.1438]),
-    crs="EPSG:4326",
-)
-assert len(gdf.to_crs("EPSG:32647").buffer(5000)) == 1
-print(
-    f"Verification passed! polars={pl.__version__}, pandas={pd.__version__}, "
-    f"numpy={np.__version__}, geopandas={gpd.__version__}, altair={alt.__version__}, "
-    f"scipy={scipy.__version__}, sklearn={sklearn.__version__}, pyarrow={pa.__version__}"
-)
+if "gpd" in ns:
+    gpd = ns["gpd"]
+    gdf = gpd.GeoDataFrame(
+        {"name": ["test"]},
+        geometry=gpd.points_from_xy([99.937], [12.1438]),
+        crs="EPSG:4326",
+    )
+    assert len(gdf.to_crs("EPSG:32647").buffer(5000)) == 1
+
+print("Verification passed! Polars version:", pl.__version__)
 '@
     [System.IO.File]::WriteAllText($VerifyScript, $VerifyPyCode, [System.Text.UTF8Encoding]::new($false))
-    & "$PythonBin" -I -B -X utf8 "$VerifyScript"
+    & "$PythonBin" -I -B -X utf8 "$VerifyScript" "$ReqFile"
     if ($LASTEXITCODE -ne 0) {
         throw "Runtime package verification failed"
     }

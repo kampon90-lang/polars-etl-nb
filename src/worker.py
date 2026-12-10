@@ -59,8 +59,10 @@ except ImportError:
 
 try:
     import scipy
+    from scipy import stats as scipy_stats
 except ImportError:
     scipy = None
+    scipy_stats = None
 
 try:
     import sklearn
@@ -69,16 +71,8 @@ except ImportError:
 
 PROTO_PREFIX = "__NB_JSON__:"
 PREVIEW_ROWS = 100
-
 MAX_STREAM_CHARS = 150_000
 
-def clip_stream_text(text: str) -> str:
-    if len(text) <= MAX_STREAM_CHARS:
-        return text
-    head = text[:100_000]
-    tail = text[-40_000:]
-    omitted = len(text) - 140_000
-    return f"{head}\n\n... [ตัดข้อความออก {omitted:,} ตัวอักษรเพื่อป้องกันหน้าเว็บค้าง] ...\n\n{tail}"
 
 class MapView:
     """อ็อบเจกต์ผลลัพธ์แผนที่สำหรับส่งไปวาดด้วย Leaflet ในหน้าเว็บ"""
@@ -90,6 +84,15 @@ class MapView:
         pts = len(self.payload.get("points", []))
         layers = len(self.payload.get("geojson_layers", []))
         return f"<MapView points={pts}, geojson_layers={layers}>"
+
+
+def clip_stream_text(text: str) -> str:
+    if len(text) <= MAX_STREAM_CHARS:
+        return text
+    head = text[:100_000]
+    tail = text[-40_000:]
+    omitted = len(text) - 140_000
+    return f"{head}\n\n... [ตัดข้อความออก {omitted:,} ตัวอักษรเพื่อป้องกันหน้าเว็บค้าง] ...\n\n{tail}"
 
 
 def read_csv_encoded(path: str, encoding: str = "cp874", **kwargs) -> pl.DataFrame:
@@ -110,9 +113,7 @@ def _resolve_col_name(columns: list, target: str):
 
 
 def _to_float_safe(val):
-    if val is None:
-        return None
-    if isinstance(val, bool):
+    if val is None or isinstance(val, bool):
         return None
     if isinstance(val, (int, float)):
         f = float(val)
@@ -142,6 +143,22 @@ def _is_altair_chart(obj) -> bool:
     return alt is not None and isinstance(obj, alt.TopLevelMixin)
 
 
+def _pl_to_pandas(df: pl.DataFrame):
+    try:
+        return df.to_pandas()
+    except ModuleNotFoundError:
+        return pd.DataFrame(df.to_dict(as_series=False))
+
+
+def _pandas_to_pl(pdf) -> pl.DataFrame:
+    try:
+        return pl.from_pandas(pdf)
+    except ModuleNotFoundError:
+        return pl.DataFrame(pdf.to_dict(orient="list"), strict=False)
+
+
+# ======================== GIS & VISUALIZATION HELPERS ========================
+
 def to_geodf(
     df,
     lat_col: str = "LAT",
@@ -151,13 +168,13 @@ def to_geodf(
     """แปลง Polars/Pandas DataFrame ที่มีพิกัด LAT/LONG เป็น GeoPandas GeoDataFrame"""
     if gpd is None or pd is None:
         raise RuntimeError(
-            "ไม่พบไลบรารี geopandas/pandas ใน Python Runtime กรุณารัน scripts/setup_runtime -ForceRuntime ใหม่"
+            "ไม่พบไลบรารี geopandas/pandas ใน Python Runtime กรุณารัน scripts/setup_runtime ใหม่"
         )
 
     if isinstance(df, pl.LazyFrame):
         df = df.collect()
     if isinstance(df, pl.DataFrame):
-        pdf = df.to_pandas()
+        pdf = _pl_to_pandas(df)
     elif isinstance(df, gpd.GeoDataFrame):
         return df.copy()
     elif isinstance(df, pd.DataFrame):
@@ -208,7 +225,7 @@ def plot_chart(
     """สร้างกราฟ Interactive (bar, line, scatter, area, heatmap) ด้วย Altair / Vega-Lite"""
     if alt is None:
         raise RuntimeError(
-            "ไม่พบไลบรารี altair ใน Python Runtime กรุณารัน scripts/setup_runtime -ForceRuntime ใหม่"
+            "ไม่พบไลบรารี altair ใน Python Runtime กรุณารัน scripts/setup_runtime ใหม่"
         )
 
     if isinstance(df, pl.LazyFrame):
@@ -218,7 +235,7 @@ def plot_chart(
         geom_name = df.geometry.name
         chart_df = pd.DataFrame(df.drop(columns=[geom_name], errors="ignore"))
     elif isinstance(df, pl.DataFrame):
-        chart_df = df.to_pandas() if pd is not None else df
+        chart_df = _pl_to_pandas(df) if pd is not None else df
     elif _is_pandas_df(df):
         chart_df = df.copy()
     else:
@@ -365,7 +382,6 @@ def plot_map(
         if isinstance(df, pl.LazyFrame):
             df = df.collect()
 
-        # หากผู้ใช้ส่ง GeoDataFrame ที่มี Polygon/Line เข้ามาเป็น df ตรง ๆ โดยไม่มี LAT/LONG ให้แปลงเป็นชั้น GeoJSON อัตโนมัติ
         if _is_geo_df(df):
             cols = [str(c) for c in df.columns]
             has_lat_lon = (
@@ -467,6 +483,307 @@ def plot_map(
     return MapView(payload)
 
 
+# ======================== EPIDEMIOLOGY HELPERS (epiR-STYLE) ========================
+
+def _z_score(conf: float) -> float:
+    if not (0.0 < conf < 1.0):
+        raise ValueError("ค่า conf ต้องอยู่ระหว่าง 0 ถึง 1 เช่น 0.95")
+    if scipy_stats is not None:
+        return float(scipy_stats.norm.ppf(1.0 - (1.0 - conf) / 2.0))
+    if abs(conf - 0.95) < 1e-6:
+        return 1.959963984540054
+    if abs(conf - 0.99) < 1e-6:
+        return 2.5758293035489004
+    return 1.6448536269514722
+
+
+def _wilson_ci(k: int, n: int, conf: float = 0.95):
+    if n <= 0:
+        return None, None
+    z = _z_score(conf)
+    p = k / n
+    z2 = z * z
+    denom = 1.0 + z2 / n
+    center = (p + z2 / (2.0 * n)) / denom
+    margin = (z / denom) * math.sqrt((p * (1.0 - p) / n) + (z2 / (4.0 * n * n)))
+    return max(0.0, center - margin), min(1.0, center + margin)
+
+
+def epi_prevalence(cases: int, total: int, conf: float = 0.95) -> pl.DataFrame:
+    """คำนวณความชุก (Prevalence / Attack Rate) พร้อมช่วงเชื่อมั่น Wilson และ Clopper-Pearson Exact CI"""
+    k, n = int(cases), int(total)
+    if n <= 0 or k < 0 or k > n:
+        raise ValueError("ต้องระบุ total > 0 และ 0 <= cases <= total")
+
+    p = k / n
+    w_lo, w_hi = _wilson_ci(k, n, conf)
+    ci_pct = int(round(conf * 100))
+
+    rows = [
+        {
+            "วิธีคำนวณ": "Wilson Score (แนะนำ)",
+            "จำนวนป่วย/บวก": k,
+            "กลุ่มตัวอย่าง": n,
+            "ความชุก (%)": round(p * 100.0, 2),
+            f"{ci_pct}% CI ล่าง (%)": round(w_lo * 100.0, 2),
+            f"{ci_pct}% CI บน (%)": round(w_hi * 100.0, 2),
+        }
+    ]
+
+    if scipy_stats is not None:
+        alpha = 1.0 - conf
+        e_lo = 0.0 if k == 0 else float(scipy_stats.beta.ppf(alpha / 2.0, k, n - k + 1))
+        e_hi = 1.0 if k == n else float(scipy_stats.beta.ppf(1.0 - alpha / 2.0, k + 1, n - k))
+        rows.append(
+            {
+                "วิธีคำนวณ": "Clopper-Pearson (Exact)",
+                "จำนวนป่วย/บวก": k,
+                "กลุ่มตัวอย่าง": n,
+                "ความชุก (%)": round(p * 100.0, 2),
+                f"{ci_pct}% CI ล่าง (%)": round(e_lo * 100.0, 2),
+                f"{ci_pct}% CI บน (%)": round(e_hi * 100.0, 2),
+            }
+        )
+
+    return pl.DataFrame(rows)
+
+
+def epi_2x2(a: int, b: int, c: int, d: int, conf: float = 0.95) -> pl.DataFrame:
+    """
+    วิเคราะห์ตาราง 2x2 ทางระบาดวิทยา (สไตล์ epiR::epi.2by2)
+    a = สัมผัสปัจจัย & ป่วย,   b = สัมผัสปัจจัย & ไม่ป่วย
+    c = ไม่สัมผัสปัจจัย & ป่วย, d = ไม่สัมผัสปัจจัย & ไม่ป่วย
+    """
+    a, b, c, d = int(a), int(b), int(c), int(d)
+    if min(a, b, c, d) < 0 or (a + b) == 0 or (c + d) == 0:
+        raise ValueError("ค่าในตาราง 2x2 ต้อง >= 0 และผลรวมแต่ละแถว (a+b), (c+d) ต้อง > 0")
+
+    z = _z_score(conf)
+    ci_pct = int(round(conf * 100))
+    has_zero = min(a, b, c, d) == 0
+    aa, bb, cc, dd = (a + 0.5, b + 0.5, c + 0.5, d + 0.5) if has_zero else (float(a), float(b), float(c), float(d))
+
+    r1 = a / (a + b)
+    r0 = c / (c + d)
+    r1_lo, r1_hi = _wilson_ci(a, a + b, conf)
+    r0_lo, r0_hi = _wilson_ci(c, c + d, conf)
+
+    rr = (aa / (aa + bb)) / (cc / (cc + dd))
+    se_ln_rr = math.sqrt((1.0 / aa) - (1.0 / (aa + bb)) + (1.0 / cc) - (1.0 / (cc + dd)))
+    rr_lo, rr_hi = math.exp(math.log(rr) - z * se_ln_rr), math.exp(math.log(rr) + z * se_ln_rr)
+
+    or_val = (aa * dd) / (bb * cc)
+    se_ln_or = math.sqrt((1.0 / aa) + (1.0 / bb) + (1.0 / cc) + (1.0 / dd))
+    or_lo, or_hi = math.exp(math.log(or_val) - z * se_ln_or), math.exp(math.log(or_val) + z * se_ln_or)
+
+    rd = r1 - r0
+    se_rd = math.sqrt((r1 * (1.0 - r1) / (a + b)) + (r0 * (1.0 - r0) / (c + d)))
+    rd_lo, rd_hi = rd - z * se_rd, rd + z * se_rd
+
+    afe = ((rr - 1.0) / rr) * 100.0 if rr > 0 else None
+    note_zero = "ปรับ Haldane +0.5 (มีช่องเป็น 0)" if has_zero else ""
+
+    rows = [
+        {"ตัวชี้วัด": "Attack Rate กลุ่มสัมผัส (%)", "ค่าประมาณ": round(r1 * 100.0, 2), f"{ci_pct}% CI ล่าง": round(r1_lo * 100.0, 2), f"{ci_pct}% CI บน": round(r1_hi * 100.0, 2), "p-value": None, "หมายเหตุ": f"{a}/{a+b}"},
+        {"ตัวชี้วัด": "Attack Rate กลุ่มไม่สัมผัส (%)", "ค่าประมาณ": round(r0 * 100.0, 2), f"{ci_pct}% CI ล่าง": round(r0_lo * 100.0, 2), f"{ci_pct}% CI บน": round(r0_hi * 100.0, 2), "p-value": None, "หมายเหตุ": f"{c}/{c+d}"},
+        {"ตัวชี้วัด": "Relative Risk (RR)", "ค่าประมาณ": round(rr, 4), f"{ci_pct}% CI ล่าง": round(rr_lo, 4), f"{ci_pct}% CI บน": round(rr_hi, 4), "p-value": None, "หมายเหตุ": note_zero},
+        {"ตัวชี้วัด": "Odds Ratio (OR)", "ค่าประมาณ": round(or_val, 4), f"{ci_pct}% CI ล่าง": round(or_lo, 4), f"{ci_pct}% CI บน": round(or_hi, 4), "p-value": None, "หมายเหตุ": note_zero},
+        {"ตัวชี้วัด": "Risk Difference / AR (%)", "ค่าประมาณ": round(rd * 100.0, 2), f"{ci_pct}% CI ล่าง": round(rd_lo * 100.0, 2), f"{ci_pct}% CI บน": round(rd_hi * 100.0, 2), "p-value": None, "หมายเหตุ": "R1 - R0"},
+        {"ตัวชี้วัด": "Attributable Fraction (AFe %)", "ค่าประมาณ": round(afe, 2) if afe is not None else None, f"{ci_pct}% CI ล่าง": None, f"{ci_pct}% CI บน": None, "p-value": None, "หมายเหตุ": "(RR - 1) / RR"},
+    ]
+
+    if scipy_stats is not None:
+        table = [[a, b], [c, d]]
+        try:
+            chi2_stat, chi2_p, _, _ = scipy_stats.chi2_contingency(table, correction=False)
+            rows.append({"ตัวชี้วัด": "Pearson Chi-Square", "ค่าประมาณ": round(float(chi2_stat), 4), f"{ci_pct}% CI ล่าง": None, f"{ci_pct}% CI บน": None, "p-value": round(float(chi2_p), 6), "หมายเหตุ": "Uncorrected"})
+        except Exception:
+            pass
+        try:
+            _, fisher_p = scipy_stats.fisher_exact(table)
+            rows.append({"ตัวชี้วัด": "Fisher's Exact Test", "ค่าประมาณ": None, f"{ci_pct}% CI ล่าง": None, f"{ci_pct}% CI บน": None, "p-value": round(float(fisher_p), 6), "หมายเหตุ": "Two-sided"})
+        except Exception:
+            pass
+
+    return pl.DataFrame(rows, strict=False)
+
+
+def epi_diagnostic(tp: int, fp: int, fn: int, tn: int, conf: float = 0.95) -> pl.DataFrame:
+    """ประเมินประสิทธิภาพชุดตรวจวินิจฉัย (Sensitivity, Specificity, PPV, NPV, Accuracy, LR+, LR-)"""
+    tp, fp, fn, tn = int(tp), int(fp), int(fn), int(tn)
+    n = tp + fp + fn + tn
+    if min(tp, fp, fn, tn) < 0 or n == 0:
+        raise ValueError("ค่า tp, fp, fn, tn ต้อง >= 0 และผลรวมต้อง > 0")
+
+    ci_pct = int(round(conf * 100))
+
+    def _pct_row(label: str, num: int, den: int):
+        if den <= 0:
+            return {"ตัวชี้วัด": label, "ค่าประมาณ": None, f"{ci_pct}% CI ล่าง": None, f"{ci_pct}% CI บน": None, "สัดส่วน": f"{num}/{den}"}
+        lo, hi = _wilson_ci(num, den, conf)
+        return {
+            "ตัวชี้วัด": label,
+            "ค่าประมาณ": round((num / den) * 100.0, 2),
+            f"{ci_pct}% CI ล่าง": round(lo * 100.0, 2),
+            f"{ci_pct}% CI บน": round(hi * 100.0, 2),
+            "สัดส่วน": f"{num}/{den}",
+        }
+
+    se = tp / (tp + fn) if (tp + fn) > 0 else None
+    sp = tn / (tn + fp) if (tn + fp) > 0 else None
+    lr_pos = (se / (1.0 - sp)) if (se is not None and sp is not None and sp < 1.0) else None
+    lr_neg = ((1.0 - se) / sp) if (se is not None and sp is not None and sp > 0.0) else None
+
+    rows = [
+        _pct_row("Sensitivity (%)", tp, tp + fn),
+        _pct_row("Specificity (%)", tn, tn + fp),
+        _pct_row("PPV — ค่าทำนายผลบวก (%)", tp, tp + fp),
+        _pct_row("NPV — ค่าทำนายผลลบ (%)", tn, tn + fn),
+        _pct_row("Accuracy (%)", tp + tn, n),
+        _pct_row("Apparent Prevalence (%)", tp + fp, n),
+        _pct_row("True Prevalence (%)", tp + fn, n),
+        {"ตัวชี้วัด": "Positive Likelihood Ratio (LR+)", "ค่าประมาณ": round(lr_pos, 4) if lr_pos is not None else None, f"{ci_pct}% CI ล่าง": None, f"{ci_pct}% CI บน": None, "สัดส่วน": "Se / (1 - Sp)"},
+        {"ตัวชี้วัด": "Negative Likelihood Ratio (LR-)", "ค่าประมาณ": round(lr_neg, 4) if lr_neg is not None else None, f"{ci_pct}% CI ล่าง": None, f"{ci_pct}% CI บน": None, "สัดส่วน": "(1 - Se) / Sp"},
+    ]
+    return pl.DataFrame(rows, strict=False)
+
+
+def plot_epicurve(
+    df,
+    date_col: str,
+    group_col: str = None,
+    freq: str = "W",
+    title: str = "Epidemic Curve (กราฟการระบาด)",
+    width: int = 680,
+    height: int = 380,
+):
+    """สร้างกราฟการระบาด (Epidemic Curve) รายวัน ('D'), รายสัปดาห์ระบาดวิทยา ('W'), หรือรายเดือน ('M')"""
+    if alt is None or pd is None:
+        raise RuntimeError("ต้องมีไลบรารี altair และ pandas สำหรับสร้างกราฟ Epidemic Curve")
+
+    if isinstance(df, pl.LazyFrame):
+        df = df.collect()
+    if isinstance(df, pl.DataFrame):
+        pdf = _pl_to_pandas(df)
+    elif _is_pandas_df(df):
+        pdf = df.copy()
+    else:
+        raise TypeError("plot_epicurve() รองรับ Polars DataFrame/LazyFrame หรือ Pandas DataFrame")
+
+    cols = list(pdf.columns)
+    actual_date = _resolve_col_name(cols, date_col)
+    if actual_date is None:
+        raise KeyError(f"ไม่พบคอลัมน์วันที่ '{date_col}' (คอลัมน์ที่มี: {cols})")
+    actual_group = _resolve_col_name(cols, group_col) if group_col else None
+
+    dates = pd.to_datetime(pdf[actual_date], errors="coerce")
+    valid = pdf.loc[dates.notna()].copy()
+    valid_dates = dates.loc[dates.notna()]
+    if len(valid) == 0:
+        raise ValueError(f"ไม่พบค่าวันที่ที่ถูกต้องในคอลัมน์ '{actual_date}'")
+
+    mode = (freq or "W").strip().upper()
+    if mode == "D":
+        period_labels = valid_dates.dt.strftime("%Y-%m-%d")
+        x_title = "วันที่"
+    elif mode == "M":
+        period_labels = valid_dates.dt.strftime("%Y-%m")
+        x_title = "เดือน"
+    elif mode == "W":
+        try:
+            from epiweeks import Week
+
+            period_labels = valid_dates.dt.date.map(lambda d: f"{Week.fromdate(d).year}-W{Week.fromdate(d).week:02d}")
+            x_title = "สัปดาห์ระบาดวิทยา (Epi Week)"
+        except ImportError:
+            period_labels = valid_dates.dt.date.map(lambda d: f"{d.isocalendar()[0]}-W{d.isocalendar()[1]:02d}")
+            x_title = "สัปดาห์ (ISO Week)"
+    else:
+        raise ValueError("ค่า freq ต้องเป็น 'D' (รายวัน), 'W' (รายสัปดาห์ระบาดวิทยา) หรือ 'M' (รายเดือน)")
+
+    valid["__period__"] = period_labels
+    if actual_group:
+        valid[actual_group] = valid[actual_group].fillna("ไม่ระบุ").astype(str)
+        agg = valid.groupby(["__period__", actual_group], as_index=False).size().rename(columns={"size": "จำนวนเคส"})
+        agg = agg.sort_values("__period__")
+        enc = {
+            "x": alt.X("__period__:O", title=x_title, sort=None),
+            "y": alt.Y("จำนวนเคส:Q", title="จำนวนเคส"),
+            "color": alt.Color(f"{actual_group}:N", title=actual_group),
+            "tooltip": [
+                alt.Tooltip("__period__:O", title=x_title),
+                alt.Tooltip(f"{actual_group}:N", title=actual_group),
+                alt.Tooltip("จำนวนเคส:Q", title="จำนวนเคส"),
+            ],
+        }
+    else:
+        agg = valid.groupby("__period__", as_index=False).size().rename(columns={"size": "จำนวนเคส"})
+        agg = agg.sort_values("__period__")
+        enc = {
+            "x": alt.X("__period__:O", title=x_title, sort=None),
+            "y": alt.Y("จำนวนเคส:Q", title="จำนวนเคส"),
+            "tooltip": [
+                alt.Tooltip("__period__:O", title=x_title),
+                alt.Tooltip("จำนวนเคส:Q", title="จำนวนเคส"),
+            ],
+        }
+
+    return (
+        alt.Chart(agg)
+        .mark_bar(cornerRadiusTopLeft=2, cornerRadiusTopRight=2)
+        .encode(**enc)
+        .properties(title=title, width=width, height=height)
+        .interactive()
+    )
+
+
+# ======================== AUTO-PRELOAD FROM requirements.txt ========================
+
+def load_preload_imports():
+    """อ่านบรรทัด '# import ...' หรือ '# from ... import ...' จาก python/requirements.txt มาโหลดอัตโนมัติ"""
+    loaded = {}
+    helper_hints = []
+    req_path = pathlib.Path(sys.prefix) / "requirements.txt"
+    if not req_path.is_file():
+        return loaded, helper_hints
+
+    try:
+        lines = req_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except Exception:
+        return loaded, helper_hints
+
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#") or "#" not in raw_line:
+            continue
+        _, comment_part = raw_line.split("#", 1)
+        stmt = comment_part.strip()
+        if not (stmt.startswith("import ") or stmt.startswith("from ")):
+            continue
+        try:
+            tree = ast.parse(stmt, mode="exec")
+            if not tree.body or not all(
+                isinstance(node, (ast.Import, ast.ImportFrom)) for node in tree.body
+            ):
+                continue
+            tmp_ns = {}
+            exec(compile(tree, "<requirements-preload>", "exec"), {}, tmp_ns)
+            for k, v in tmp_ns.items():
+                if k.startswith("_"):
+                    continue
+                loaded[k] = v
+                if isinstance(v, types.ModuleType):
+                    helper_hints.append((k, f"module {v.__name__}"))
+                else:
+                    helper_hints.append((k, f"preload {type(v).__name__}"))
+        except Exception:
+            continue
+
+    return loaded, helper_hints
+
+
+PRELOADED_IMPORTS, PRELOADED_HINTS = load_preload_imports()
+
 PROTECTED_KEYS = {
     "__name__",
     "__builtins__",
@@ -476,11 +793,17 @@ PROTECTED_KEYS = {
     "gpd",
     "alt",
     "scipy",
+    "stats",
     "sklearn",
     "read_csv_encoded",
     "to_geodf",
     "plot_chart",
     "plot_map",
+    "epi_2x2",
+    "epi_prevalence",
+    "epi_diagnostic",
+    "plot_epicurve",
+    *PRELOADED_IMPORTS.keys(),
 }
 
 
@@ -492,6 +815,10 @@ def make_base_namespace() -> dict:
         "to_geodf": to_geodf,
         "plot_chart": plot_chart,
         "plot_map": plot_map,
+        "epi_2x2": epi_2x2,
+        "epi_prevalence": epi_prevalence,
+        "epi_diagnostic": epi_diagnostic,
+        "plot_epicurve": plot_epicurve,
     }
     if pd is not None:
         ns["pd"] = pd
@@ -503,8 +830,11 @@ def make_base_namespace() -> dict:
         ns["alt"] = alt
     if scipy is not None:
         ns["scipy"] = scipy
+    if scipy_stats is not None:
+        ns["stats"] = scipy_stats
     if sklearn is not None:
         ns["sklearn"] = sklearn
+    ns.update(PRELOADED_IMPORTS)
     return ns
 
 
@@ -1361,17 +1691,23 @@ def get_completions(code: str, line: int, ch: int, namespace: dict) -> dict:
         ("gpd", "module geopandas"),
         ("alt", "module altair"),
         ("scipy", "module scipy"),
+        ("stats", "module scipy.stats"),
         ("sklearn", "module scikit-learn"),
+        *PRELOADED_HINTS,
         ("read_csv_encoded", "fn(path, encoding='cp874')"),
         ("to_geodf", "fn(df, lat_col='LAT', lon_col='LONG')"),
         ("plot_chart", "fn(df, chart_type, x, y, color)"),
         ("plot_map", "fn(df, lat_col, lon_col, gdf_layers)"),
+        ("epi_2x2", "fn(a, b, c, d, conf=0.95) -> OR, RR, Chi2, Fisher"),
+        ("epi_prevalence", "fn(cases, total, conf=0.95) -> Wilson/Exact CI"),
+        ("epi_diagnostic", "fn(tp, fp, fn, tn, conf=0.95) -> Se, Sp, PPV, NPV"),
+        ("plot_epicurve", "fn(df, date_col, group_col, freq='W')"),
     ]
     for helper_name, meta in helpers:
-        if helper_name not in namespace:
+        if helper_name not in namespace or helper_name in seen_names:
             continue
         rk = rank_match(helper_name, typed)
-        if rk is not None and helper_name not in seen_names:
+        if rk is not None:
             scored.append(((1, rk[0], rk[1]), {"text": helper_name, "display": helper_name, "meta": meta}))
             seen_names.add(helper_name)
 
@@ -1440,9 +1776,9 @@ def export_dataframe_to_file(namespace: dict, var_name: str, fmt: str, out_path:
         tmp = obj.copy()
         geom_col = tmp.geometry.name
         tmp[geom_col] = tmp[geom_col].apply(lambda g: g.wkt if g is not None else None)
-        df = pl.from_pandas(pd.DataFrame(tmp))
+        df = _pandas_to_pl(pd.DataFrame(tmp))
     elif _is_pandas_df(obj):
-        df = pl.from_pandas(obj)
+        df = _pandas_to_pl(obj)
     else:
         return {"ok": False, "error": f"ตัวแปร '{var_name}' ไม่ใช่ตาราง DataFrame"}
 
