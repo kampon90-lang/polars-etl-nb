@@ -83,6 +83,7 @@ mod win32_dialog {
     #[link(name = "comdlg32")]
     unsafe extern "system" {
         fn GetOpenFileNameW(lpofn: *mut OPENFILENAMEW) -> i32;
+        fn GetSaveFileNameW(lpofn: *mut OPENFILENAMEW) -> i32;
     }
 
     #[link(name = "user32")]
@@ -146,6 +147,90 @@ mod win32_dialog {
             ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
 
             let accepted = GetOpenFileNameW(&mut ofn) != 0;
+            if should_uninit {
+                CoUninitialize();
+            }
+
+            if accepted {
+                let len = file_buf
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(file_buf.len());
+                let os_str = OsString::from_wide(&file_buf[..len]);
+                return Some(os_str.to_string_lossy().to_string());
+            }
+        }
+        None
+    }
+
+    pub fn save_file_dialog(
+        default_name: &str,
+        ext: &str,
+        initial_dir: Option<&str>,
+    ) -> Option<String> {
+        const COINIT_APARTMENTTHREADED: u32 = 0x2;
+        const OFN_OVERWRITEPROMPT: u32 = 0x0000_0002;
+        const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
+        const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
+        const OFN_EXPLORER: u32 = 0x0008_0000;
+
+        let filter_str = match ext {
+            "ipynb" => concat!(
+                "Jupyter Notebook (*.ipynb)\0*.ipynb\0",
+                "JSON Files (*.json)\0*.json\0",
+                "All Files (*.*)\0*.*\0\0"
+            ),
+            "py" => concat!("Python Script (*.py)\0*.py\0", "All Files (*.*)\0*.*\0\0"),
+            "html" => concat!("HTML File (*.html)\0*.html\0", "All Files (*.*)\0*.*\0\0"),
+            _ => "All Files (*.*)\0*.*\0\0",
+        };
+        let filter_utf16: Vec<u16> = filter_str.encode_utf16().collect();
+        let title_str = match ext {
+            "ipynb" => "บันทึกไฟล์ Notebook (.ipynb)\0",
+            "py" => "ส่งออกเป็นไฟล์ Python Script (.py)\0",
+            "html" => "บันทึกไฟล์แผนที่ (.html)\0",
+            _ => "บันทึกไฟล์ (Polars ETL Notebook)\0",
+        };
+        let title_utf16: Vec<u16> = title_str.encode_utf16().collect();
+        let def_ext_utf16: Vec<u16> = ext.encode_utf16().chain(std::iter::once(0)).collect();
+
+        let init_dir_utf16: Option<Vec<u16>> = initial_dir.map(|d| {
+            std::ffi::OsStr::new(d)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect()
+        });
+
+        let mut file_buf: Vec<u16> = vec![0u16; 4096];
+        let def_name_utf16: Vec<u16> = default_name.encode_utf16().collect();
+        let copy_len = def_name_utf16.len().min(file_buf.len() - 1);
+        file_buf[..copy_len].copy_from_slice(&def_name_utf16[..copy_len]);
+
+        unsafe {
+            let hr = CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED);
+            let should_uninit = hr == 0 || hr == 1;
+
+            let hwnd = GetForegroundWindow();
+            let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+            ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+            ofn.hwndOwner = hwnd;
+            ofn.lpstrFilter = filter_utf16.as_ptr();
+            ofn.nFilterIndex = 1;
+            ofn.lpstrFile = file_buf.as_mut_ptr();
+            ofn.nMaxFile = file_buf.len() as u32;
+            ofn.lpstrInitialDir = init_dir_utf16
+                .as_ref()
+                .map(|v| v.as_ptr())
+                .unwrap_or(ptr::null());
+            ofn.lpstrTitle = title_utf16.as_ptr();
+            ofn.lpstrDefExt = if ext.is_empty() {
+                ptr::null()
+            } else {
+                def_ext_utf16.as_ptr()
+            };
+            ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+
+            let accepted = GetSaveFileNameW(&mut ofn) != 0;
             if should_uninit {
                 CoUninitialize();
             }
@@ -336,6 +421,14 @@ struct PathRequest {
 
 #[derive(Deserialize)]
 struct PickFileRequest {
+    initial_dir: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SaveFileRequest {
+    default_name: String,
+    extension: String,
+    content: String,
     initial_dir: Option<String>,
 }
 
@@ -1283,6 +1376,241 @@ end run
     }
 }
 
+async fn native_save_file_handler(Json(req): Json<SaveFileRequest>) -> impl IntoResponse {
+    let clean_ext: String = req
+        .extension
+        .trim()
+        .trim_start_matches('.')
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+
+    let default_name = {
+        let trimmed = req.default_name.trim();
+        if trimmed.is_empty() {
+            if clean_ext.is_empty() {
+                "notebook.txt".to_string()
+            } else {
+                format!("notebook.{clean_ext}")
+            }
+        } else {
+            trimmed.to_string()
+        }
+    };
+
+    let init_dir = req
+        .initial_dir
+        .as_deref()
+        .map(clean_user_path_input)
+        .filter(|s| !s.is_empty() && Path::new(s).is_dir());
+
+    let ext_for_dialog = clean_ext.clone();
+    let name_for_dialog = default_name.clone();
+
+    let picked = tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
+        #[cfg(windows)]
+        {
+            Ok(win32_dialog::save_file_dialog(
+                &name_for_dialog,
+                &ext_for_dialog,
+                init_dir.as_deref(),
+            ))
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let prompt = match ext_for_dialog.as_str() {
+                "ipynb" => "เลือกตำแหน่งและชื่อไฟล์ Notebook (.ipynb)",
+                "py" => "เลือกตำแหน่งและชื่อไฟล์ Python Script (.py)",
+                "html" => "เลือกตำแหน่งและชื่อไฟล์แผนที่ (.html)",
+                _ => "เลือกตำแหน่งและชื่อไฟล์สำหรับบันทึก",
+            };
+            let osa = r#"
+on run argv
+    set thePrompt to item 1 of argv
+    set defName to item 2 of argv
+    set hasInit to false
+    set initFolder to missing value
+    if (count of argv) > 2 and (item 3 of argv) is not "" then
+        try
+            set initFolder to POSIX file (item 3 of argv) as alias
+            set hasInit to true
+        end try
+    end if
+    tell application "System Events"
+        activate
+        if hasInit then
+            set chosenFile to choose file name with prompt thePrompt default name defName default location initFolder
+        else
+            set chosenFile to choose file name with prompt thePrompt default name defName
+        end if
+        return POSIX path of chosenFile
+    end tell
+end run
+"#;
+            let mut cmd = std::process::Command::new("osascript");
+            cmd.arg("-e")
+                .arg(osa)
+                .arg("--")
+                .arg(prompt)
+                .arg(&name_for_dialog);
+            if let Some(ref dir) = init_dir {
+                cmd.arg(dir);
+            }
+            let output = cmd
+                .output()
+                .map_err(|e| format!("เปิด macOS Save Dialog ไม่สำเร็จ: {e}"))?;
+            if !output.status.success() {
+                return Ok(None);
+            }
+            let path_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            Ok(if path_str.is_empty() {
+                None
+            } else {
+                Some(path_str)
+            })
+        }
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            if env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
+                return Err("NO_GUI".to_string());
+            }
+
+            let start_path = match &init_dir {
+                Some(d) => Path::new(d)
+                    .join(&name_for_dialog)
+                    .to_string_lossy()
+                    .to_string(),
+                None => name_for_dialog.clone(),
+            };
+
+            let (title, z_filter, k_filter) = match ext_for_dialog.as_str() {
+                "ipynb" => (
+                    "บันทึกไฟล์ Notebook (.ipynb)",
+                    "Jupyter Notebook | *.ipynb",
+                    "*.ipynb|Jupyter Notebook",
+                ),
+                "py" => (
+                    "ส่งออกเป็นไฟล์ Python Script (.py)",
+                    "Python Script | *.py",
+                    "*.py|Python Script",
+                ),
+                "html" => (
+                    "บันทึกไฟล์แผนที่ (.html)",
+                    "HTML File | *.html",
+                    "*.html|HTML File",
+                ),
+                _ => ("บันทึกไฟล์", "All Files | *", "*|All Files"),
+            };
+
+            let mut zenity_cmd = std::process::Command::new("zenity");
+            zenity_cmd.args([
+                "--file-selection",
+                "--save",
+                "--confirm-overwrite",
+                &format!("--title={title}"),
+                &format!("--filename={start_path}"),
+                &format!("--file-filter={z_filter}"),
+                "--file-filter=All Files | *",
+            ]);
+            if let Ok(output) = zenity_cmd.output() {
+                if !output.status.success() {
+                    return Ok(None);
+                }
+                let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                return Ok(if p.is_empty() { None } else { Some(p) });
+            }
+
+            let mut kdialog_cmd = std::process::Command::new("kdialog");
+            kdialog_cmd
+                .arg("--getsavefilename")
+                .arg(&start_path)
+                .arg(k_filter);
+            if let Ok(output) = kdialog_cmd.output() {
+                if !output.status.success() {
+                    return Ok(None);
+                }
+                let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                return Ok(if p.is_empty() { None } else { Some(p) });
+            }
+
+            let mut yad_cmd = std::process::Command::new("yad");
+            yad_cmd.args([
+                "--file",
+                "--save",
+                "--confirm-overwrite",
+                &format!("--title={title}"),
+                &format!("--filename={start_path}"),
+            ]);
+            if let Ok(output) = yad_cmd.output() {
+                if !output.status.success() {
+                    return Ok(None);
+                }
+                let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                return Ok(if p.is_empty() { None } else { Some(p) });
+            }
+
+            Err("NO_GUI".to_string())
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"));
+
+    match picked {
+        Ok(Ok(Some(chosen_path))) => {
+            let mut final_path = PathBuf::from(&chosen_path);
+            if final_path.extension().is_none() && !clean_ext.is_empty() {
+                final_path.set_extension(&clean_ext);
+            }
+            if let Err(e) = fs::write(&final_path, req.content.as_bytes()) {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "ok": false,
+                        "error": format!("บันทึกไฟล์ไปยัง {} ไม่สำเร็จ: {e}", final_path.display())
+                    })),
+                );
+            }
+            let saved_str = strip_windows_unc(&final_path);
+            let file_name = final_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&default_name)
+                .to_string();
+            let parent_dir = final_path.parent().map(strip_windows_unc);
+
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "cancelled": false,
+                    "path": saved_str,
+                    "name": file_name,
+                    "parent_dir": parent_dir
+                })),
+            )
+        }
+        Ok(Ok(None)) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "cancelled": true })),
+        ),
+        Ok(Err(ref err)) if err == "NO_GUI" => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": false,
+                "fallback_browser": true,
+                "error": "ไม่พบหน้าต่าง GUI ของระบบ"
+            })),
+        ),
+        Ok(Err(err)) | Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err })),
+        ),
+    }
+}
+
 async fn upload_file_handler(
     State(state): State<Arc<AppState>>,
     mut multipart: Multipart,
@@ -1604,6 +1932,10 @@ async fn main() {
         .route("/api/reset", post(reset_handler))
         .route("/api/fs", get(fs_list_handler))
         .route("/api/pick-file", post(native_pick_file_handler))
+        .route(
+            "/api/save-file",
+            post(native_save_file_handler).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
         .route(
             "/api/upload",
             post(upload_file_handler).layer(DefaultBodyLimit::max(512 * 1024 * 1024)),

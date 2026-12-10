@@ -797,6 +797,10 @@
     let toastTimer = null;
     let lastKernelMetrics = { cpu: 0, ramBytes: 0, alive: false };
 
+    let lastSaveDir = null;
+    let currentNotebookStem = null;
+    let isSavingFile = false;
+
     const DEFAULT_CELLS = [
       {
         type: "markdown",
@@ -804,8 +808,8 @@
         code: [
           "## รายงานการเตรียมข้อมูล วิเคราะห์สถิติ และแผนที่ด้วย Polars ETL",
           "ดับเบิลคลิกที่กล่องข้อความนี้เพื่อแก้ไข **Markdown** แล้วกด `Shift + Enter` เพื่อแสดงผล",
-          "- รองรับ `pl` (Polars), `pd` (Pandas), `np` (NumPy), `gpd` (GeoPandas `.shp`), `alt` (Altair), `scipy`, `sklearn`",
-          "- รองรับฟังก์ชันสำเร็จรูป `plot_chart(...)`, `to_geodf(...)`, `plot_map(...)` แบบ Offline 100%"
+          "- รองรับ `pl` (Polars), `pd` (Pandas), `np` (NumPy), `gpd` (GeoPandas `.shp`), `alt` (Altair), `scipy`, `sklearn`, `sm`/`smf` (Statsmodels)",
+          "- รองรับฟังก์ชันสำเร็จรูป `plot_chart(...)`, `to_geodf(...)`, `plot_map(...)`, `epi_2x2(...)`, `epi_prevalence(...)`, `epi_diagnostic(...)`, `plot_epicurve(...)`"
         ].join("\n")
       },
       {
@@ -1837,7 +1841,7 @@
 </html>`;
 
         const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-        downloadTextFile(`map-export-${stamp}.html`, html, "text/html;charset=utf-8");
+        await saveTextWithDialog(`map-export-${stamp}.html`, "html", html, "text/html;charset=utf-8");
       } catch (err) {
         alert("ส่งออกแผนที่ .html ไม่สำเร็จ: " + err.message);
       }
@@ -2845,7 +2849,84 @@
       URL.revokeObjectURL(url);
     }
 
-    function saveIpynb() {
+    function buildDefaultSaveName(ext) {
+      if (currentNotebookStem) {
+        return `${currentNotebookStem}.${ext}`;
+      }
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+      return `polars-etl-${stamp}.${ext}`;
+    }
+
+    async function saveTextWithDialog(defaultFilename, extension, content, mimeType) {
+      if (isSavingFile) return;
+      isSavingFile = true;
+      try {
+        const res = await fetch("/api/save-file", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            default_name: defaultFilename,
+            extension,
+            content,
+            initial_dir: lastSaveDir
+          })
+        });
+        const data = await res.json();
+
+        if (data.ok) {
+          if (data.cancelled) {
+            if (!isBusy) setBusyState(false, "ยกเลิกการบันทึกไฟล์");
+            return;
+          }
+          if (data.parent_dir) lastSaveDir = data.parent_dir;
+          if (data.name && (extension === "ipynb" || extension === "py")) {
+            currentNotebookStem = data.name.replace(/\.[^.]+$/, "") || currentNotebookStem;
+          }
+          if (!isBusy) setBusyState(false, `บันทึกไฟล์ ${data.name} สำเร็จ`);
+          showToast(`💾 บันทึกไฟล์สำเร็จ: ${data.path}`);
+          return;
+        }
+
+        // กรณี Linux Headless ไม่มี GUI -> ใช้ Browser Save Picker หรือดาวน์โหลดปกติแทน
+        if (data.fallback_browser) {
+          if (typeof window.showSaveFilePicker === "function") {
+            try {
+              const desc = extension === "ipynb"
+                ? "Jupyter Notebook"
+                : extension === "py"
+                  ? "Python Script"
+                  : "HTML File";
+              const handle = await window.showSaveFilePicker({
+                suggestedName: defaultFilename,
+                types: [{
+                  description: desc,
+                  accept: { [mimeType.split(";")[0]]: ["." + extension] }
+                }]
+              });
+              const writable = await handle.createWritable();
+              await writable.write(content);
+              await writable.close();
+              if (!isBusy) setBusyState(false, `บันทึกไฟล์ ${handle.name} สำเร็จ`);
+              showToast(`💾 บันทึกไฟล์สำเร็จ: ${handle.name}`);
+              return;
+            } catch (err) {
+              if (err && err.name === "AbortError") return;
+            }
+          }
+          downloadTextFile(defaultFilename, content, mimeType);
+          if (!isBusy) setBusyState(false, `ดาวน์โหลด ${defaultFilename} แล้ว`);
+          return;
+        }
+
+        alert(data.error || "บันทึกไฟล์ไม่สำเร็จ");
+      } catch (err) {
+        alert("เกิดข้อผิดพลาดขณะบันทึกไฟล์: " + err.message);
+      } finally {
+        isSavingFile = false;
+      }
+    }
+
+    async function saveIpynb() {
       const nb = {
         nbformat: 4,
         nbformat_minor: 5,
@@ -2874,11 +2955,16 @@
           };
         })
       };
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      downloadTextFile(`polars-etl-${stamp}.ipynb`, JSON.stringify(nb, null, 2), "application/x-ipynb+json;charset=utf-8");
+      const defaultName = buildDefaultSaveName("ipynb");
+      await saveTextWithDialog(
+        defaultName,
+        "ipynb",
+        JSON.stringify(nb, null, 2),
+        "application/x-ipynb+json;charset=utf-8"
+      );
     }
 
-    function exportPyScript() {
+    async function exportPyScript() {
       const header = ["# -*- coding: utf-8 -*-", "# Exported from Polars ETL Notebook", "import polars as pl", ""].join("\n");
       const blocks = cells.map((c, i) => {
         const raw = getCellCode(c).trim();
@@ -2888,8 +2974,13 @@
         }
         return `# %% [Cell ${i + 1}]\n${raw}\n`;
       });
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      downloadTextFile(`polars-etl-${stamp}.py`, header + "\n" + blocks.join("\n"), "text/x-python;charset=utf-8");
+      const defaultName = buildDefaultSaveName("py");
+      await saveTextWithDialog(
+        defaultName,
+        "py",
+        header + "\n" + blocks.join("\n"),
+        "text/x-python;charset=utf-8"
+      );
     }
 
     function loadNotebookFile(event) {
@@ -2952,6 +3043,7 @@
             elapsedMs: null,
             lastResponse: null
           }));
+          currentNotebookStem = file.name.replace(/\.[^.]+$/, "") || null;
           activeCellId = cells[0].id;
           renderAllCells();
           saveDraftToLocal();
