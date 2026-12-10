@@ -1,1 +1,7 @@
-/target
+
+/assets/
+/target/
+/.runtime_build/
+/workspace_data/
+guide.md
+/dist/

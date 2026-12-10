@@ -1,3 +1,7 @@
+param(
+    [switch]$ForceRuntime
+)
+
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -5,6 +9,16 @@ $ErrorActionPreference = "Stop"
 $RootDir = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $WorkDir = Join-Path $RootDir ".runtime_build"
 $AssetsDir = Join-Path $RootDir "assets"
+
+New-Item -ItemType Directory -Force -Path $AssetsDir | Out-Null
+
+$OutputZst = Join-Path $AssetsDir "runtime.tar.zst"
+$OutputHash = Join-Path $AssetsDir "runtime.sha256"
+
+if ((-not $ForceRuntime) -and (Test-Path -LiteralPath $OutputZst) -and (Test-Path -LiteralPath $OutputHash)) {
+    Write-Host "=== Existing assets/runtime.tar.zst found! Skipping Python rebuild (pass -ForceRuntime to rebuild) ==="
+    exit 0
+}
 
 Write-Host "=== [1/6] Checking OS and CPU Architecture ==="
 $Arch = $env:PROCESSOR_ARCHITECTURE
@@ -21,7 +35,6 @@ if (Test-Path -LiteralPath $WorkDir) {
     Remove-Item -LiteralPath $WorkDir -Recurse -Force
 }
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
-New-Item -ItemType Directory -Force -Path $AssetsDir | Out-Null
 
 Write-Host "=== [2/6] Fetching latest Python 3.12 (install_only) from GitHub ==="
 $Headers = @{
@@ -66,7 +79,7 @@ Remove-Item -LiteralPath $ArchivePath -Force
 $PythonDir = Join-Path $WorkDir "python"
 $PythonBin = Join-Path $PythonDir "python.exe"
 
-Write-Host "=== [3/6] Installing polars, fastexcel, openpyxl (Isolated) ==="
+Write-Host "=== [3/6] Installing polars, fastexcel, openpyxl, black, altair, geopandas, scipy, scikit-learn (Isolated) ==="
 $OldPythonPath = $env:PYTHONPATH
 $OldPythonHome = $env:PYTHONHOME
 try {
@@ -76,7 +89,8 @@ try {
     $env:PYTHONIOENCODING = "utf-8"
     $env:PYTHONNOUSERSITE = "1"
 
-    & "$PythonBin" -I -m pip install --no-cache-dir --disable-pip-version-check polars fastexcel openpyxl
+    & "$PythonBin" -I -m pip install --no-cache-dir --disable-pip-version-check `
+        polars fastexcel openpyxl black altair geopandas scipy scikit-learn pyarrow
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to install Python packages"
     }
@@ -87,7 +101,7 @@ try {
         throw "Failed to install zstandard build helper"
     }
 
-    Write-Host "=== [4/6] Pruning unnecessary stdlib and cache files ==="
+    Write-Host "=== [4/6] Pruning unnecessary stdlib and cache files (keeping site-packages tests intact) ==="
     $PruneScript = Join-Path $WorkDir "prune_runtime.py"
     $PrunePyCode = @'
 import os
@@ -98,46 +112,74 @@ import sys
 python_dir = pathlib.Path(sys.argv[1])
 lib_dir = python_dir / "Lib"
 
+# ลบเฉพาะโฟลเดอร์ไม่จำเป็นของ Python stdlib (ห้ามแตะ tests/testing ใน site-packages)
 for folder in ("test", "tests", "tkinter", "idlelib", "turtledemo", "ensurepip"):
     target = lib_dir / folder
     if target.exists():
         shutil.rmtree(target, ignore_errors=True)
 
-removed_files = 0
-removed_dirs = 0
 for root, dirs, files in os.walk(python_dir, topdown=True):
     root_path = pathlib.Path(root)
     for d in list(dirs):
         if d == "__pycache__":
             shutil.rmtree(root_path / d, ignore_errors=True)
             dirs.remove(d)
-            removed_dirs += 1
     for f in files:
         if f.endswith((".pyc", ".pyo", ".pdb")):
             try:
                 (root_path / f).unlink()
-                removed_files += 1
             except OSError:
                 pass
-
-print(f"Pruned {removed_dirs} __pycache__ dirs and {removed_files} cache/debug files")
 '@
     [System.IO.File]::WriteAllText($PruneScript, $PrunePyCode, [System.Text.UTF8Encoding]::new($false))
-
     & "$PythonBin" -I -B -X utf8 "$PruneScript" "$PythonDir"
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to prune runtime files"
     }
 
-    if (-not (Test-Path -LiteralPath $PythonBin)) {
-        throw "python.exe is missing at $PythonBin"
+    Write-Host "=== [5/6] Verifying Polars + GIS + Altair + SciPy + Scikit-learn + Thai UTF-8 ==="
+    $VerifyScript = Join-Path $WorkDir "verify_runtime.py"
+    $VerifyPyCode = @'
+import polars as pl
+import pandas as pd
+import numpy as np
+import pyarrow as pa
+import geopandas as gpd
+import altair as alt
+import scipy
+import sklearn
+import fastexcel
+import openpyxl
+
+col_dept = "\u0e15\u0e33\u0e1a\u0e25"
+col_qty = "\u0e08\u0e33\u0e19\u0e27\u0e19\u0e2a\u0e31\u0e15\u0e27\u0e4c"
+df = pl.DataFrame({col_dept: ["\u0e14\u0e2d\u0e19\u0e22\u0e32\u0e22\u0e2b\u0e19\u0e39", "\u0e01\u0e38\u0e22\u0e1a\u0e38\u0e23\u0e35"], col_qty: [120, 230]})
+assert df[col_qty].sum() == 350
+
+# Verify Polars <-> Pandas bridge via Pyarrow
+pdf = df.to_pandas()
+assert pl.from_pandas(pdf).height == 2
+
+gdf = gpd.GeoDataFrame(
+    {"name": ["test"]},
+    geometry=gpd.points_from_xy([99.937], [12.1438]),
+    crs="EPSG:4326",
+)
+assert len(gdf.to_crs("EPSG:32647").buffer(5000)) == 1
+print(
+    f"Verification passed! polars={pl.__version__}, pandas={pd.__version__}, "
+    f"numpy={np.__version__}, geopandas={gpd.__version__}, altair={alt.__version__}, "
+    f"scipy={scipy.__version__}, sklearn={sklearn.__version__}, pyarrow={pa.__version__}"
+)
+'@
+    [System.IO.File]::WriteAllText($VerifyScript, $VerifyPyCode, [System.Text.UTF8Encoding]::new($false))
+    & "$PythonBin" -I -B -X utf8 "$VerifyScript"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Runtime package verification failed"
     }
 
-    Write-Host "=== [5/6] Compressing runtime to assets/runtime.tar.zst ==="
-    $OutputZst = Join-Path $AssetsDir "runtime.tar.zst"
-    $OutputHash = Join-Path $AssetsDir "runtime.sha256"
+    Write-Host "=== [6/6] Compressing runtime to assets/runtime.tar.zst ==="
     $PackScript = Join-Path $WorkDir "pack_runtime.py"
-
     $PackPyCode = @'
 import hashlib
 import pathlib
@@ -157,40 +199,22 @@ with open(out_zst, "wb") as raw_fh:
         with tarfile.open(mode="w|", fileobj=zst_writer) as tar:
             tar.add(python_dir, arcname="python")
 
-digest = hashlib.sha256(out_zst.read_bytes()).hexdigest()
+h = hashlib.sha256()
+with open(out_zst, "rb") as fh:
+    while True:
+        chunk = fh.read(1024 * 1024)
+        if not chunk:
+            break
+        h.update(chunk)
+digest = h.hexdigest()
 out_hash.write_text(digest, encoding="ascii")
 size_mb = out_zst.stat().st_size / (1024 * 1024)
 print(f"Created {out_zst} ({size_mb:.1f} MB, SHA-256: {digest[:16]}...)")
 '@
     [System.IO.File]::WriteAllText($PackScript, $PackPyCode, [System.Text.UTF8Encoding]::new($false))
-
     & "$PythonBin" -I -B -X utf8 "$PackScript" "$PythonDir" "$OutputZst" "$OutputHash" "$BuildToolsDir"
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to compress runtime.tar.zst"
-    }
-
-    Write-Host "=== [6/6] Verifying Polars + Thai UTF-8 support ==="
-    $VerifyScript = Join-Path $WorkDir "verify_runtime.py"
-    $VerifyPyCode = @'
-import polars as pl
-import fastexcel
-import openpyxl
-
-col_dept = "\u0e41\u0e1c\u0e19\u0e01"
-col_sales = "\u0e22\u0e2d\u0e14\u0e02\u0e32\u0e22"
-val_de = "\u0e27\u0e34\u0e28\u0e27\u0e01\u0e23\u0e23\u0e21\u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25"
-val_fin = "\u0e01\u0e32\u0e23\u0e40\u0e07\u0e34\u0e19"
-
-df = pl.DataFrame({col_dept: [val_de, val_fin], col_sales: [150000, 230000]})
-assert df[col_sales].sum() == 380000
-print("Verification passed! Polars version:", pl.__version__)
-print(df)
-'@
-    [System.IO.File]::WriteAllText($VerifyScript, $VerifyPyCode, [System.Text.UTF8Encoding]::new($false))
-
-    & "$PythonBin" -I -B -X utf8 "$VerifyScript"
-    if ($LASTEXITCODE -ne 0) {
-        throw "Polars verification failed"
     }
 }
 finally {
@@ -199,4 +223,4 @@ finally {
 }
 
 Remove-Item -LiteralPath $WorkDir -Recurse -Force
-Write-Host "=== Done! Ready to run: cargo build --release ==="
+Write-Host "=== Runtime ready! Next: cargo build --release && .\scripts\pack_binary.ps1 ==="

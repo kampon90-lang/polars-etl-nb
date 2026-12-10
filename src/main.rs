@@ -1,35 +1,171 @@
 use axum::{
-    extract::State,
-    http::StatusCode,
-    response::{Html, IntoResponse},
-    routing::{get, post},
     Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Multipart, Query, State},
+    http::{StatusCode, header},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
-    env, fs,
-    io::Cursor,
-    net::SocketAddr,
+    env,
+    fs::{self, File},
+    io::{Read, Seek, SeekFrom},
+    net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     process::Stdio,
-    sync::Arc,
+    sync::{
+        Arc, Mutex as StdMutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
 };
+use sysinfo::{Pid, ProcessesToUpdate, System};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     net::TcpListener,
     process::{Child, ChildStdin, ChildStdout, Command},
-    sync::Mutex,
+    sync::Mutex as TokioMutex,
 };
 
-const RUNTIME_TAR_ZST: &[u8] = include_bytes!("../assets/runtime.tar.zst");
-const RUNTIME_HASH: &str = include_str!("../assets/runtime.sha256");
+const TRAILER_MAGIC: &[u8; 8] = b"PETLRT01";
+const TRAILER_LEN: u64 = 48; // 8 bytes payload_size (u64 LE) + 32 bytes sha256 + 8 bytes magic
+
+const CODEMIRROR_CSS: &str = include_str!("../assets/codemirror.css");
+const CODEMIRROR_JS: &str = include_str!("../assets/codemirror.js");
+
+const VEGA_JS: &str = include_str!("../assets/vendor/vega.min.js");
+const VEGA_LITE_JS: &str = include_str!("../assets/vendor/vega-lite.min.js");
+const VEGA_EMBED_JS: &str = include_str!("../assets/vendor/vega-embed.min.js");
+const LEAFLET_JS: &str = include_str!("../assets/vendor/leaflet.js");
+const LEAFLET_CSS: &str = include_str!("../assets/vendor/leaflet.css");
+const LEAFLET_HEAT_JS: &str = include_str!("../assets/vendor/leaflet-heat.js");
+
 const WORKER_PY: &str = include_str!("worker.py");
 const INDEX_HTML: &str = include_str!("index.html");
 const PROTO_PREFIX: &str = "__NB_JSON__:";
 
+#[cfg(windows)]
+mod win32_dialog {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::ptr;
+
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct OPENFILENAMEW {
+        lStructSize: u32,
+        hwndOwner: isize,
+        hInstance: isize,
+        lpstrFilter: *const u16,
+        lpstrCustomFilter: *mut u16,
+        nMaxCustFilter: u32,
+        nFilterIndex: u32,
+        lpstrFile: *mut u16,
+        nMaxFile: u32,
+        lpstrFileTitle: *mut u16,
+        nMaxFileTitle: u32,
+        lpstrInitialDir: *const u16,
+        lpstrTitle: *const u16,
+        Flags: u32,
+        nFileOffset: u16,
+        nFileExtension: u16,
+        lpstrDefExt: *const u16,
+        lCustData: isize,
+        lpfnHook: usize,
+        lpTemplateName: *const u16,
+        pvReserved: *mut core::ffi::c_void,
+        dwReserved: u32,
+        FlagsEx: u32,
+    }
+
+    #[link(name = "comdlg32")]
+    unsafe extern "system" {
+        fn GetOpenFileNameW(lpofn: *mut OPENFILENAMEW) -> i32;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> isize;
+    }
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoInitializeEx(pvReserved: *const core::ffi::c_void, dwCoInit: u32) -> i32;
+        fn CoUninitialize();
+    }
+
+    pub fn open_file_dialog(initial_dir: Option<&str>) -> Option<String> {
+        const COINIT_APARTMENTTHREADED: u32 = 0x2;
+        const OFN_FILEMUSTEXIST: u32 = 0x0000_1000;
+        const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
+        const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
+        const OFN_EXPLORER: u32 = 0x0008_0000;
+
+        let filter_str = concat!(
+            "Data & GIS Files (*.csv;*.xlsx;*.parquet;*.json;*.shp;*.geojson)\0",
+            "*.csv;*.tsv;*.txt;*.xlsx;*.xls;*.parquet;*.pq;*.json;*.ndjson;*.jsonl;*.shp;*.geojson;*.gpkg\0",
+            "CSV / Text (*.csv;*.tsv;*.txt)\0*.csv;*.tsv;*.txt\0",
+            "Excel (*.xlsx;*.xls)\0*.xlsx;*.xls\0",
+            "Parquet (*.parquet;*.pq)\0*.parquet;*.pq\0",
+            "GIS / Shapefile (*.shp;*.geojson;*.gpkg)\0*.shp;*.geojson;*.gpkg\0",
+            "All Files (*.*)\0*.*\0\0"
+        );
+        let filter_utf16: Vec<u16> = filter_str.encode_utf16().collect();
+        let title_utf16: Vec<u16> = "Browse เลือกไฟล์ข้อมูล (Polars ETL Notebook)\0"
+            .encode_utf16()
+            .collect();
+
+        let init_dir_utf16: Option<Vec<u16>> = initial_dir.map(|d| {
+            std::ffi::OsStr::new(d)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect()
+        });
+
+        let mut file_buf: Vec<u16> = vec![0u16; 4096];
+
+        unsafe {
+            let hr = CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED);
+            let should_uninit = hr == 0 || hr == 1;
+
+            let hwnd = GetForegroundWindow();
+            let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+            ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+            ofn.hwndOwner = hwnd;
+            ofn.lpstrFilter = filter_utf16.as_ptr();
+            ofn.nFilterIndex = 1;
+            ofn.lpstrFile = file_buf.as_mut_ptr();
+            ofn.nMaxFile = file_buf.len() as u32;
+            ofn.lpstrInitialDir = init_dir_utf16
+                .as_ref()
+                .map(|v| v.as_ptr())
+                .unwrap_or(ptr::null());
+            ofn.lpstrTitle = title_utf16.as_ptr();
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+
+            let accepted = GetOpenFileNameW(&mut ofn) != 0;
+            if should_uninit {
+                CoUninitialize();
+            }
+
+            if accepted {
+                let len = file_buf
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(file_buf.len());
+                let os_str = OsString::from_wide(&file_buf[..len]);
+                return Some(os_str.to_string_lossy().to_string());
+            }
+        }
+        None
+    }
+}
+
 struct PythonWorker {
     child: Child,
+    pid: Option<u32>,
     stdin: ChildStdin,
     stdout_lines: Lines<BufReader<ChildStdout>>,
     polars_version: String,
@@ -55,7 +191,6 @@ impl PythonWorker {
 
         #[cfg(windows)]
         {
-            // ป้องกันไม่ให้เด้งหน้าต่าง Console ซ้อนบน Windows
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
@@ -64,6 +199,7 @@ impl PythonWorker {
             .spawn()
             .map_err(|e| format!("ไม่สามารถเปิดโปรเซส Python ได้: {e}"))?;
 
+        let pid = child.id();
         let stdin = child
             .stdin
             .take()
@@ -73,7 +209,6 @@ impl PythonWorker {
             .take()
             .ok_or_else(|| "ไม่สามารถเชื่อมต่อ stdout ของ Python Worker".to_string())?;
 
-        // อ่าน stderr ของระดับ OS ทิ้งใน background เพื่อไม่ให้ buffer 64KB เต็มจนค้าง
         if let Some(stderr) = child.stderr.take() {
             tokio::spawn(async move {
                 let mut reader = BufReader::new(stderr).lines();
@@ -84,14 +219,8 @@ impl PythonWorker {
         }
 
         let mut stdout_lines = BufReader::new(stdout).lines();
-
-        // รอรับสัญญาณ ready ตอนเริ่มต้นเพื่อยืนยันว่า Polars โหลดสำเร็จ
         let ready_payload = read_protocol_json(&mut stdout_lines).await?;
-        let status = ready_payload
-            .get("status")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if status != "ready" {
+        if ready_payload.get("status").and_then(|v| v.as_str()) != Some("ready") {
             return Err(format!("Worker ส่งสถานะเริ่มต้นผิดปกติ: {ready_payload}"));
         }
 
@@ -103,20 +232,21 @@ impl PythonWorker {
 
         Ok(Self {
             child,
+            pid,
             stdin,
             stdout_lines,
             polars_version,
         })
     }
 
-    async fn execute(&mut self, code: &str) -> Result<Value, String> {
-        let payload = serde_json::to_string(&json!({ "code": code }))
+    async fn request(&mut self, payload_obj: &Value) -> Result<Value, String> {
+        let payload = serde_json::to_string(payload_obj)
             .map_err(|e| format!("แปลงคำสั่งเป็น JSON ไม่สำเร็จ: {e}"))?;
 
         self.stdin
             .write_all(payload.as_bytes())
             .await
-            .map_err(|e| format!("ส่งโค้ดไปยัง Python Worker ล้มเหลว: {e}"))?;
+            .map_err(|e| format!("ส่งข้อมูลไปยัง Python Worker ล้มเหลว: {e}"))?;
         self.stdin
             .write_all(b"\n")
             .await
@@ -148,18 +278,76 @@ async fn read_protocol_json(
                 .map_err(|e| format!("แปลง JSON จาก Python Worker ไม่สำเร็จ: {e}"));
         }
     }
-    Err("Python Worker ปิดตัวลงกะทันหัน (เช่น เรียก os._exit หรือหน่วยความจำเต็ม)".to_string())
+    Err("Python Worker ปิดตัวลงกะทันหัน".to_string())
 }
 
 struct AppState {
+    runtime_dir: PathBuf,
+    workspace_dir: PathBuf,
     python_bin: PathBuf,
     worker_script: PathBuf,
-    worker: Mutex<Option<PythonWorker>>,
+    worker: TokioMutex<Option<PythonWorker>>,
+    active_pid: StdMutex<Option<u32>>,
+    interrupted: AtomicBool,
+    sys: StdMutex<System>,
+}
+
+impl AppState {
+    async fn send_worker_action(&self, payload: Value) -> Result<Value, String> {
+        let mut guard = self.worker.lock().await;
+        if guard.is_none() {
+            let w = PythonWorker::spawn(&self.python_bin, &self.worker_script).await?;
+            *self.active_pid.lock().unwrap() = w.pid;
+            *guard = Some(w);
+        }
+
+        let res = guard.as_mut().unwrap().request(&payload).await;
+        if res.is_err() {
+            if let Some(mut dead) = guard.take() {
+                dead.shutdown().await;
+            }
+            *self.active_pid.lock().unwrap() = None;
+        }
+        res
+    }
 }
 
 #[derive(Deserialize)]
-struct RunRequest {
+struct CodeRequest {
     code: String,
+}
+
+#[derive(Deserialize)]
+struct CompleteRequest {
+    code: String,
+    line: usize,
+    ch: usize,
+}
+
+#[derive(Deserialize)]
+struct VarNameRequest {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct PathRequest {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct PickFileRequest {
+    initial_dir: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ExportRequest {
+    var_name: String,
+    format: String,
+}
+
+#[derive(Deserialize)]
+struct FsQuery {
+    path: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -210,8 +398,8 @@ fn ensure_unix_executable_permissions(runtime_dir: &Path) -> Result<(), String> 
 
     let bin_dir = runtime_dir.join("python").join("bin");
     if bin_dir.exists() {
-        let entries = fs::read_dir(&bin_dir)
-            .map_err(|e| format!("อ่านโฟลเดอร์ python/bin ไม่สำเร็จ: {e}"))?;
+        let entries =
+            fs::read_dir(&bin_dir).map_err(|e| format!("อ่านโฟลเดอร์ python/bin ไม่สำเร็จ: {e}"))?;
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_file() {
@@ -226,101 +414,360 @@ fn ensure_unix_executable_permissions(runtime_dir: &Path) -> Result<(), String> 
     Ok(())
 }
 
-fn prepare_embedded_runtime() -> Result<(PathBuf, PathBuf), String> {
-    let hash = RUNTIME_HASH.trim();
-    let short_hash = &hash[..hash.len().min(16)];
-    let runtime_dir = cache_base_dir()?
-        .join("polars-etl-notebook")
-        .join(short_hash);
+fn bytes_to_hex(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut s, "{b:02x}");
+    }
+    s
+}
+
+enum RuntimeSource {
+    /// โหมด Single Binary (ต่อท้าย exe ด้วย pack_binary)
+    AppendedTrailer {
+        exe_path: PathBuf,
+        payload_offset: u64,
+        payload_size: u64,
+        hash: String,
+    },
+    /// โหมด Dev (`cargo run`) หรือ Sidecar (`assets/runtime.tar.zst` ข้างไฟล์)
+    ExternalArchive { zst_path: PathBuf, hash: String },
+    /// โฟลเดอร์ runtime/python ที่แตกไว้แล้วข้างไฟล์
+    PreUnpackedDir { runtime_dir: PathBuf },
+}
+
+fn detect_runtime_source() -> Result<RuntimeSource, String> {
+    // 1. ตรวจหา Trailer ท้ายไฟล์ binary ปัจจุบัน (โหมด Append Single Binary)
+    if let Ok(exe_path) = env::current_exe() {
+        if let Ok(mut fh) = File::open(&exe_path) {
+            if let Ok(meta) = fh.metadata() {
+                let file_len = meta.len();
+                if file_len > TRAILER_LEN {
+                    if fh.seek(SeekFrom::End(-(TRAILER_LEN as i64))).is_ok() {
+                        let mut trailer = [0u8; TRAILER_LEN as usize];
+                        if fh.read_exact(&mut trailer).is_ok() && &trailer[40..48] == TRAILER_MAGIC
+                        {
+                            let payload_size =
+                                u64::from_le_bytes(trailer[0..8].try_into().unwrap());
+                            let hash = bytes_to_hex(&trailer[8..40]);
+                            if payload_size > 0 && file_len >= TRAILER_LEN + payload_size {
+                                let payload_offset = file_len - TRAILER_LEN - payload_size;
+                                return Ok(RuntimeSource::AppendedTrailer {
+                                    exe_path,
+                                    payload_offset,
+                                    payload_size,
+                                    hash,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. ค้นหาไฟล์ assets/runtime.tar.zst หรือโฟลเดอร์ runtime/ ข้างไฟล์ exe / cwd / CARGO_MANIFEST_DIR
+    let mut search_roots: Vec<PathBuf> = Vec::new();
+    if let Ok(exe_path) = env::current_exe() {
+        if let Some(dir) = exe_path.parent() {
+            search_roots.push(dir.to_path_buf());
+        }
+    }
+    if let Ok(cwd) = env::current_dir() {
+        search_roots.push(cwd);
+    }
+    if let Some(manifest) = option_env!("CARGO_MANIFEST_DIR") {
+        search_roots.push(PathBuf::from(manifest));
+    }
+
+    for root in &search_roots {
+        let zst_path = root.join("assets").join("runtime.tar.zst");
+        if zst_path.is_file() {
+            let sha_path = root.join("assets").join("runtime.sha256");
+            let hash = fs::read_to_string(&sha_path)
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| s.len() >= 16)
+                .unwrap_or_else(|| {
+                    let size = fs::metadata(&zst_path).map(|m| m.len()).unwrap_or(0);
+                    format!("dev_runtime_{size:016x}")
+                });
+            return Ok(RuntimeSource::ExternalArchive { zst_path, hash });
+        }
+    }
+
+    for root in &search_roots {
+        let runtime_dir = root.join("runtime");
+        if python_binary_path(&runtime_dir).is_file() {
+            return Ok(RuntimeSource::PreUnpackedDir { runtime_dir });
+        }
+    }
+
+    Err(
+        "ไม่พบ Python Runtime ทั้งแบบฝังท้าย Binary และแบบ assets/runtime.tar.zst — กรุณารัน scripts/setup_runtime และ scripts/pack_binary ก่อนครับ"
+            .to_string(),
+    )
+}
+
+fn unpack_zstd_stream<R: Read>(reader: R, runtime_dir: &Path, hash: &str) -> Result<(), String> {
+    if runtime_dir.exists() {
+        fs::remove_dir_all(runtime_dir).map_err(|e| format!("ล้างโฟลเดอร์ Cache เดิมล้มเหลว: {e}"))?;
+    }
+    fs::create_dir_all(runtime_dir).map_err(|e| format!("สร้างโฟลเดอร์ Cache ไม่สำเร็จ: {e}"))?;
+
+    let decoder = zstd::stream::read::Decoder::new(reader)
+        .map_err(|e| format!("สร้างตัวถอดรหัส zstd ไม่สำเร็จ: {e}"))?;
+    let mut archive = tar::Archive::new(decoder);
+    archive
+        .unpack(runtime_dir)
+        .map_err(|e| format!("แตกไฟล์ runtime.tar.zst ไม่สำเร็จ: {e}"))?;
+
+    #[cfg(unix)]
+    ensure_unix_executable_permissions(runtime_dir)?;
 
     let ready_marker = runtime_dir.join(".ready");
-    let python_bin = python_binary_path(&runtime_dir);
+    fs::write(&ready_marker, hash).map_err(|e| format!("บันทึกไฟล์สถานะ .ready ไม่สำเร็จ: {e}"))?;
+    Ok(())
+}
 
-    if !ready_marker.exists() || !python_bin.exists() {
-        println!(
-            "กำลังเตรียม Python + Polars Runtime ครั้งแรกไปยัง: {}",
-            runtime_dir.display()
-        );
+fn prepare_embedded_runtime() -> Result<(PathBuf, PathBuf, PathBuf), String> {
+    let source = detect_runtime_source()?;
 
-        if runtime_dir.exists() {
-            fs::remove_dir_all(&runtime_dir)
-                .map_err(|e| format!("ล้างโฟลเดอร์ Cache เดิมที่ไม่สมบูรณ์ล้มเหลว: {e}"))?;
+    let (runtime_dir, python_bin) = match source {
+        RuntimeSource::PreUnpackedDir { runtime_dir } => {
+            let py = python_binary_path(&runtime_dir);
+            println!("ใช้โฟลเดอร์ Python Runtime ตรงจาก: {}", runtime_dir.display());
+            (runtime_dir, py)
         }
-        fs::create_dir_all(&runtime_dir)
-            .map_err(|e| format!("สร้างโฟลเดอร์ Cache ไม่สำเร็จ: {e}"))?;
+        RuntimeSource::AppendedTrailer {
+            exe_path,
+            payload_offset,
+            payload_size,
+            hash,
+        } => {
+            let short_hash = &hash[..hash.len().min(16)];
+            let runtime_dir = cache_base_dir()?
+                .join("polars-etl-notebook")
+                .join(short_hash);
+            let ready_marker = runtime_dir.join(".ready");
+            let python_bin = python_binary_path(&runtime_dir);
 
-        let cursor = Cursor::new(RUNTIME_TAR_ZST);
-        let decoder = zstd::stream::read::Decoder::new(cursor)
-            .map_err(|e| format!("สร้างตัวถอดรหัส zstd ไม่สำเร็จ: {e}"))?;
-        let mut archive = tar::Archive::new(decoder);
-        archive
-            .unpack(&runtime_dir)
-            .map_err(|e| format!("แตกไฟล์ runtime.tar.zst ไม่สำเร็จ: {e}"))?;
+            if !ready_marker.exists() || !python_bin.exists() {
+                println!(
+                    "กำลังแตก Python + Polars + GIS + ML Runtime (Streaming) ครั้งแรกไปยัง: {}",
+                    runtime_dir.display()
+                );
+                let mut fh = File::open(&exe_path)
+                    .map_err(|e| format!("เปิดไฟล์ binary เพื่อแตก runtime ไม่สำเร็จ: {e}"))?;
+                fh.seek(SeekFrom::Start(payload_offset))
+                    .map_err(|e| format!("เลื่อนตำแหน่งไฟล์ไปที่ payload ไม่สำเร็จ: {e}"))?;
+                let limited = fh.take(payload_size);
+                unpack_zstd_stream(limited, &runtime_dir, &hash)?;
+                println!("แตกไฟล์ Runtime เสร็จสมบูรณ์!");
+            } else {
+                println!(
+                    "พบ Runtime ใน Cache พร้อมใช้งานทันที: {}",
+                    runtime_dir.display()
+                );
+            }
+            (runtime_dir, python_bin)
+        }
+        RuntimeSource::ExternalArchive { zst_path, hash } => {
+            let short_hash = &hash[..hash.len().min(16)];
+            let runtime_dir = cache_base_dir()?
+                .join("polars-etl-notebook")
+                .join(short_hash);
+            let ready_marker = runtime_dir.join(".ready");
+            let python_bin = python_binary_path(&runtime_dir);
 
-        #[cfg(unix)]
-        ensure_unix_executable_permissions(&runtime_dir)?;
-
-        fs::write(&ready_marker, hash)
-            .map_err(|e| format!("บันทึกไฟล์สถานะ .ready ไม่สำเร็จ: {e}"))?;
-        println!("แตกไฟล์ Runtime เสร็จสมบูรณ์!");
-    } else {
-        println!(
-            "พบ Runtime ใน Cache พร้อมใช้งานทันที: {}",
-            runtime_dir.display()
-        );
-    }
+            if !ready_marker.exists() || !python_bin.exists() {
+                println!(
+                    "กำลังแตก Runtime จาก {} ไปยัง: {}",
+                    zst_path.display(),
+                    runtime_dir.display()
+                );
+                let fh = File::open(&zst_path)
+                    .map_err(|e| format!("เปิดไฟล์ {} ไม่สำเร็จ: {e}", zst_path.display()))?;
+                unpack_zstd_stream(fh, &runtime_dir, &hash)?;
+                println!("แตกไฟล์ Runtime เสร็จสมบูรณ์!");
+            } else {
+                println!(
+                    "พบ Runtime ใน Cache พร้อมใช้งานทันที: {}",
+                    runtime_dir.display()
+                );
+            }
+            (runtime_dir, python_bin)
+        }
+    };
 
     let worker_script = runtime_dir.join("worker.py");
     fs::write(&worker_script, WORKER_PY.as_bytes())
         .map_err(|e| format!("เขียนไฟล์ worker.py ไม่สำเร็จ: {e}"))?;
 
-    Ok((python_bin, worker_script))
+    Ok((runtime_dir, python_bin, worker_script))
 }
 
 async fn index_handler() -> impl IntoResponse {
     Html(INDEX_HTML)
 }
 
-async fn run_handler(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<RunRequest>,
-) -> impl IntoResponse {
-    let mut guard = state.worker.lock().await;
+async fn codemirror_css_handler() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        CODEMIRROR_CSS,
+    )
+}
 
-    // หาก Worker ยังไม่มีหรือเคยแครชไปก่อนหน้า ให้สร้างใหม่อัตโนมัติ
-    if guard.is_none() {
-        match PythonWorker::spawn(&state.python_bin, &state.worker_script).await {
-            Ok(w) => *guard = Some(w),
-            Err(err) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({
-                        "ok": false,
-                        "execution_count": 0,
-                        "elapsed_ms": 0.0,
-                        "stdout": "",
-                        "stderr": "",
-                        "error": err,
-                        "result": { "kind": "none" }
-                    })),
-                );
+async fn codemirror_js_handler() -> impl IntoResponse {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        CODEMIRROR_JS,
+    )
+}
+
+async fn vega_js_handler() -> impl IntoResponse {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        VEGA_JS,
+    )
+}
+
+async fn vega_lite_js_handler() -> impl IntoResponse {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        VEGA_LITE_JS,
+    )
+}
+
+async fn vega_embed_js_handler() -> impl IntoResponse {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        VEGA_EMBED_JS,
+    )
+}
+
+async fn leaflet_js_handler() -> impl IntoResponse {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        LEAFLET_JS,
+    )
+}
+
+async fn leaflet_css_handler() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        LEAFLET_CSS,
+    )
+}
+
+async fn leaflet_heat_js_handler() -> impl IntoResponse {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        LEAFLET_HEAT_JS,
+    )
+}
+
+async fn system_status_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let state_clone = state.clone();
+    let metrics = tokio::task::spawn_blocking(move || {
+        let pid_opt = *state_clone.active_pid.lock().unwrap();
+        let mut sys = state_clone.sys.lock().unwrap();
+        sys.refresh_cpu_all();
+        sys.refresh_memory();
+
+        let logical_cores = sys.cpus().len();
+        let physical_cores = System::physical_core_count().unwrap_or(logical_cores);
+        let cpu_usage = sys.global_cpu_usage();
+        let ram_total_bytes = sys.total_memory();
+        let ram_used_bytes = sys.used_memory();
+
+        let mut kernel_ram_bytes: u64 = 0;
+        let mut kernel_cpu_percent: f32 = 0.0;
+        let mut kernel_alive = false;
+        if let Some(pid_u32) = pid_opt {
+            let pid = Pid::from_u32(pid_u32);
+            let target_pids = [pid];
+            sys.refresh_processes(ProcessesToUpdate::Some(&target_pids), true);
+            if let Some(proc_info) = sys.process(pid) {
+                kernel_ram_bytes = proc_info.memory();
+                kernel_cpu_percent = proc_info.cpu_usage();
+                kernel_alive = true;
             }
         }
-    }
 
-    let exec_result = if let Some(worker) = guard.as_mut() {
-        worker.execute(&req.code).await
-    } else {
-        unreachable!()
-    };
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let gui_available =
+            env::var_os("DISPLAY").is_some() || env::var_os("WAYLAND_DISPLAY").is_some();
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let gui_available = true;
 
-    match exec_result {
+        json!({
+            "os": env::consts::OS,
+            "gui_available": gui_available,
+            "physical_cores": physical_cores,
+            "logical_cores": logical_cores,
+            "cpu_usage_percent": (cpu_usage * 10.0).round() / 10.0,
+            "ram_used_bytes": ram_used_bytes,
+            "ram_total_bytes": ram_total_bytes,
+            "kernel_ram_bytes": kernel_ram_bytes,
+            "kernel_cpu_percent": (kernel_cpu_percent * 10.0).round() / 10.0,
+            "kernel_alive": kernel_alive
+        })
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "kernel_alive": false }));
+
+    Json(metrics)
+}
+
+async fn run_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CodeRequest>,
+) -> impl IntoResponse {
+    state.interrupted.store(false, Ordering::SeqCst);
+
+    match state
+        .send_worker_action(json!({ "action": "run", "code": req.code }))
+        .await
+    {
         Ok(val) => (StatusCode::OK, Json(val)),
         Err(err) => {
-            // หากโปรเซสแครชระหว่างรัน ให้ล้างทิ้งเพื่อสร้างใหม่ในรอบถัดไป
-            if let Some(mut dead_worker) = guard.take() {
-                dead_worker.shutdown().await;
+            let was_interrupted = state.interrupted.swap(false, Ordering::SeqCst);
+            let mut guard = state.worker.lock().await;
+            if guard.is_none() {
+                if let Ok(new_w) =
+                    PythonWorker::spawn(&state.python_bin, &state.worker_script).await
+                {
+                    *state.active_pid.lock().unwrap() = new_w.pid;
+                    *guard = Some(new_w);
+                }
             }
+
+            let msg = if was_interrupted {
+                "⏹ หยุดการประมวลผลตามคำสั่งผู้ใช้ (Interrupted) — ระบบเริ่ม Kernel ใหม่ให้พร้อมใช้งานแล้ว (รัน Cell ก่อนหน้าใหม่อีกครั้งเพื่อโหลดตัวแปร)".to_string()
+            } else {
+                format!("{err}\n(ระบบได้รีเซ็ต Kernel ใหม่ให้แล้ว สามารถกดรันอีกครั้งได้ทันที)")
+            };
+
             (
                 StatusCode::OK,
                 Json(json!({
@@ -329,24 +776,156 @@ async fn run_handler(
                     "elapsed_ms": 0.0,
                     "stdout": "",
                     "stderr": "",
-                    "error": format!("{err}\n(ระบบได้เตรียมรีเซ็ต Kernel ใหม่ให้แล้ว สามารถกดรันอีกครั้งได้ทันที)"),
-                    "result": { "kind": "none" }
+                    "error": msg,
+                    "result": { "kind": "none" },
+                    "variables": []
                 })),
             )
         }
     }
 }
 
+async fn interrupt_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    state.interrupted.store(true, Ordering::SeqCst);
+    let pid_opt = state.active_pid.lock().unwrap().take();
+
+    if let Some(pid_u32) = pid_opt {
+        {
+            let mut sys = state.sys.lock().unwrap();
+            let pid = Pid::from_u32(pid_u32);
+            let target_pids = [pid];
+            sys.refresh_processes(ProcessesToUpdate::Some(&target_pids), true);
+            if let Some(proc_info) = sys.process(pid) {
+                proc_info.kill();
+            }
+        }
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &pid_u32.to_string()])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+    }
+
+    Json(json!({ "ok": true }))
+}
+
+async fn format_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CodeRequest>,
+) -> impl IntoResponse {
+    match state
+        .send_worker_action(json!({ "action": "format", "code": req.code }))
+        .await
+    {
+        Ok(val) => (StatusCode::OK, Json(val)),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err })),
+        ),
+    }
+}
+
+async fn complete_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CompleteRequest>,
+) -> impl IntoResponse {
+    match state
+        .send_worker_action(json!({
+            "action": "complete",
+            "code": req.code,
+            "line": req.line,
+            "ch": req.ch
+        }))
+        .await
+    {
+        Ok(val) => (StatusCode::OK, Json(val)),
+        Err(_) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": false,
+                "from_ch": req.ch,
+                "to_ch": req.ch,
+                "items": [],
+                "signature": null
+            })),
+        ),
+    }
+}
+
+async fn variables_list_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    match state
+        .send_worker_action(json!({ "action": "variables" }))
+        .await
+    {
+        Ok(val) => (StatusCode::OK, Json(val)),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err, "variables": [] })),
+        ),
+    }
+}
+
+async fn variables_inspect_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<VarNameRequest>,
+) -> impl IntoResponse {
+    match state
+        .send_worker_action(json!({ "action": "inspect", "name": req.name }))
+        .await
+    {
+        Ok(val) => (StatusCode::OK, Json(val)),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err })),
+        ),
+    }
+}
+
+async fn variables_delete_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<VarNameRequest>,
+) -> impl IntoResponse {
+    match state
+        .send_worker_action(json!({ "action": "delete_var", "name": req.name }))
+        .await
+    {
+        Ok(val) => (StatusCode::OK, Json(val)),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err })),
+        ),
+    }
+}
+
+async fn variables_clear_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    match state
+        .send_worker_action(json!({ "action": "clear_vars" }))
+        .await
+    {
+        Ok(val) => (StatusCode::OK, Json(val)),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err })),
+        ),
+    }
+}
+
 async fn reset_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let mut guard = state.worker.lock().await;
-
     if let Some(mut existing) = guard.take() {
         existing.shutdown().await;
     }
+    *state.active_pid.lock().unwrap() = None;
 
     match PythonWorker::spawn(&state.python_bin, &state.worker_script).await {
         Ok(new_worker) => {
             let ver = new_worker.polars_version.clone();
+            *state.active_pid.lock().unwrap() = new_worker.pid;
             *guard = Some(new_worker);
             (
                 StatusCode::OK,
@@ -368,6 +947,512 @@ async fn reset_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse 
     }
 }
 
+fn build_fs_shortcuts(workspace_dir: &Path) -> Vec<Value> {
+    let mut shortcuts = Vec::new();
+    shortcuts.push(json!({
+        "label": "📦 workspace_data",
+        "path": workspace_dir.to_string_lossy()
+    }));
+
+    if let Ok(cwd) = env::current_dir() {
+        shortcuts.push(json!({
+            "label": "🏠 โฟลเดอร์ปัจจุบัน",
+            "path": cwd.to_string_lossy()
+        }));
+    }
+
+    let user_home = env::var_os("USERPROFILE").or_else(|| env::var_os("HOME"));
+    if let Some(home_os) = user_home {
+        let home = PathBuf::from(home_os);
+        for (label, sub) in [
+            ("🖥 Desktop", "Desktop"),
+            ("📥 Downloads", "Downloads"),
+            ("📄 Documents", "Documents"),
+        ] {
+            let candidate = home.join(sub);
+            if candidate.exists() {
+                shortcuts.push(json!({
+                    "label": label,
+                    "path": candidate.to_string_lossy()
+                }));
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        for letter in b'C'..=b'Z' {
+            let drive = format!("{}:\\", letter as char);
+            if Path::new(&drive).exists() {
+                shortcuts.push(json!({
+                    "label": format!("💿 {}:", letter as char),
+                    "path": drive
+                }));
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        shortcuts.push(json!({ "label": "💿 /", "path": "/" }));
+    }
+
+    shortcuts
+}
+
+fn is_supported_data_file(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "csv"
+            | "tsv"
+            | "txt"
+            | "xlsx"
+            | "xls"
+            | "parquet"
+            | "pq"
+            | "json"
+            | "ndjson"
+            | "jsonl"
+            | "shp"
+            | "geojson"
+            | "gpkg"
+    )
+}
+
+fn clean_user_path_input(raw: &str) -> String {
+    let mut s = raw.trim();
+    if let Some(rest) = s.strip_prefix("r\"").or_else(|| s.strip_prefix("r'")) {
+        s = rest;
+    }
+    s.trim_matches(|c| c == '"' || c == '\'').trim().to_string()
+}
+
+fn strip_windows_unc(p: &Path) -> String {
+    let raw = p.to_string_lossy().to_string();
+    raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+}
+
+async fn fs_list_handler(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<FsQuery>,
+) -> impl IntoResponse {
+    let cleaned_input = query
+        .path
+        .as_deref()
+        .map(clean_user_path_input)
+        .unwrap_or_default();
+
+    let raw_target = if cleaned_input.is_empty() {
+        env::current_dir().unwrap_or_else(|_| state.workspace_dir.clone())
+    } else {
+        PathBuf::from(&cleaned_input)
+    };
+
+    let mut auto_selected_file: Option<Value> = None;
+    let target_dir = if raw_target.is_file() {
+        let full_file = fs::canonicalize(&raw_target).unwrap_or_else(|_| raw_target.clone());
+        let file_clean = strip_windows_unc(&full_file);
+        let file_name = full_file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("data.csv")
+            .to_string();
+        auto_selected_file = Some(json!({
+            "path": file_clean,
+            "name": file_name
+        }));
+        full_file
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| state.workspace_dir.clone())
+    } else {
+        raw_target
+    };
+
+    let canonical = fs::canonicalize(&target_dir).unwrap_or(target_dir);
+    let clean_current = strip_windows_unc(&canonical);
+    let parent_path = Path::new(&clean_current)
+        .parent()
+        .map(|p| p.to_string_lossy().to_string());
+
+    let Ok(dir_iter) = fs::read_dir(&clean_current) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": format!("ไม่พบหรือไม่มีสิทธิ์เปิดโฟลเดอร์: {}", clean_current),
+                "shortcuts": build_fs_shortcuts(&state.workspace_dir)
+            })),
+        );
+    };
+
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+
+    for entry in dir_iter.flatten() {
+        let path = entry.path();
+        let Some(name_str) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name_str.starts_with('.') {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let path_str = strip_windows_unc(&path);
+        if meta.is_dir() {
+            dirs.push(json!({
+                "name": name_str,
+                "path": path_str,
+                "is_dir": true,
+                "size_bytes": 0
+            }));
+        } else if is_supported_data_file(&path) {
+            files.push(json!({
+                "name": name_str,
+                "path": path_str,
+                "is_dir": false,
+                "size_bytes": meta.len()
+            }));
+        }
+    }
+
+    dirs.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    files.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    dirs.extend(files);
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "current_path": clean_current,
+            "parent_path": parent_path,
+            "shortcuts": build_fs_shortcuts(&state.workspace_dir),
+            "entries": dirs,
+            "selected_file": auto_selected_file
+        })),
+    )
+}
+
+async fn native_pick_file_handler(body: Bytes) -> impl IntoResponse {
+    let init_dir = serde_json::from_slice::<PickFileRequest>(&body)
+        .ok()
+        .and_then(|r| r.initial_dir)
+        .map(|s| clean_user_path_input(&s))
+        .filter(|s| !s.is_empty() && Path::new(s).is_dir());
+
+    let picked = tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
+        #[cfg(windows)]
+        {
+            Ok(win32_dialog::open_file_dialog(init_dir.as_deref()))
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let osa = r#"
+on run argv
+    tell application "System Events"
+        activate
+        set thePrompt to "เลือกไฟล์ข้อมูล (CSV, Excel, Parquet, JSON, Shapefile)"
+        if (count of argv) > 0 and (item 1 of argv) is not "" then
+            try
+                set initFolder to POSIX file (item 1 of argv) as alias
+                set chosenFile to choose file with prompt thePrompt default location initFolder
+                return POSIX path of chosenFile
+            end try
+        end if
+        set chosenFile to choose file with prompt thePrompt
+        return POSIX path of chosenFile
+    end tell
+end run
+"#;
+            let mut cmd = std::process::Command::new("osascript");
+            cmd.arg("-e").arg(osa);
+            if let Some(ref dir) = init_dir {
+                cmd.arg("--").arg(dir);
+            }
+            let output = cmd
+                .output()
+                .map_err(|e| format!("เปิด macOS Finder ไม่สำเร็จ: {e}"))?;
+            if !output.status.success() {
+                return Ok(None);
+            }
+            let path_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            Ok(if path_str.is_empty() { None } else { Some(path_str) })
+        }
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            if env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
+                return Err(
+                    "เครื่อง Linux นี้ไม่มีหน้าจอ GUI (Headless) กรุณาคลิกเลือกไฟล์จากรายการโฟลเดอร์ด้านล่างแทนครับ"
+                        .to_string(),
+                );
+            }
+
+            let start_dir = init_dir
+                .map(|d| if d.ends_with('/') { d } else { format!("{d}/") })
+                .unwrap_or_default();
+
+            let mut zenity_cmd = std::process::Command::new("zenity");
+            zenity_cmd.args([
+                "--file-selection",
+                "--title=เลือกไฟล์ข้อมูลเข้า Polars",
+                "--file-filter=Data & GIS Files | *.csv *.tsv *.txt *.xlsx *.xls *.parquet *.pq *.json *.ndjson *.jsonl *.shp *.geojson *.gpkg",
+                "--file-filter=All Files | *",
+            ]);
+            if !start_dir.is_empty() {
+                zenity_cmd.arg(format!("--filename={start_dir}"));
+            }
+            if let Ok(output) = zenity_cmd.output() {
+                if !output.status.success() {
+                    return Ok(None);
+                }
+                let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                return Ok(if p.is_empty() { None } else { Some(p) });
+            }
+
+            let mut kdialog_cmd = std::process::Command::new("kdialog");
+            kdialog_cmd.arg("--getopenfilename");
+            kdialog_cmd.arg(if start_dir.is_empty() { "." } else { &start_dir });
+            kdialog_cmd.arg(
+                "*.csv *.tsv *.txt *.xlsx *.xls *.parquet *.pq *.json *.ndjson *.jsonl *.shp *.geojson *.gpkg|Data & GIS Files",
+            );
+            if let Ok(output) = kdialog_cmd.output() {
+                if !output.status.success() {
+                    return Ok(None);
+                }
+                let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                return Ok(if p.is_empty() { None } else { Some(p) });
+            }
+
+            let mut yad_cmd = std::process::Command::new("yad");
+            yad_cmd.args(["--file", "--title=เลือกไฟล์ข้อมูลเข้า Polars"]);
+            if !start_dir.is_empty() {
+                yad_cmd.arg(format!("--filename={start_dir}"));
+            }
+            if let Ok(output) = yad_cmd.output() {
+                if !output.status.success() {
+                    return Ok(None);
+                }
+                let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                return Ok(if p.is_empty() { None } else { Some(p) });
+            }
+
+            Err(
+                "ไม่พบโปรแกรมเปิดหน้าต่างไฟล์ (zenity / kdialog / yad) บน Linux เครื่องนี้ — สามารถคลิกเลือกไฟล์จากตารางโฟลเดอร์ด้านล่างได้ทันทีครับ"
+                    .to_string(),
+            )
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"));
+
+    match picked {
+        Ok(Ok(Some(full_path))) => {
+            let p = PathBuf::from(&full_path);
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("data.csv")
+                .to_string();
+            let parent = p.parent().map(|d| d.to_string_lossy().to_string());
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "cancelled": false,
+                    "path": full_path,
+                    "name": name,
+                    "parent_dir": parent
+                })),
+            )
+        }
+        Ok(Ok(None)) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "cancelled": true })),
+        ),
+        Ok(Err(err)) | Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err })),
+        ),
+    }
+}
+
+async fn upload_file_handler(
+    State(state): State<Arc<AppState>>,
+    mut multipart: Multipart,
+) -> impl IntoResponse {
+    if let Err(e) = fs::create_dir_all(&state.workspace_dir) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(
+                json!({ "ok": false, "error": format!("สร้างโฟลเดอร์ workspace_data ไม่สำเร็จ: {e}") }),
+            ),
+        );
+    }
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let Some(orig_name) = field.file_name().map(|s| s.to_string()) else {
+            continue;
+        };
+        let safe_name: String = orig_name
+            .chars()
+            .map(|c| {
+                if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+
+        let dest_path = state.workspace_dir.join(&safe_name);
+        match field.bytes().await {
+            Ok(data) => {
+                if let Err(e) = fs::write(&dest_path, &data) {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "ok": false, "error": format!("บันทึกไฟล์ไม่สำเร็จ: {e}") })),
+                    );
+                }
+                let full_path = fs::canonicalize(&dest_path)
+                    .map(|p| strip_windows_unc(&p))
+                    .unwrap_or_else(|_| dest_path.to_string_lossy().to_string());
+                return (
+                    StatusCode::OK,
+                    Json(json!({
+                        "ok": true,
+                        "name": safe_name,
+                        "path": full_path,
+                        "size_bytes": data.len()
+                    })),
+                );
+            }
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": format!("อ่านข้อมูลไฟล์อัปโหลดล้มเหลว: {e}") })),
+                );
+            }
+        }
+    }
+
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "ok": false, "error": "ไม่พบไฟล์ในคำขออัปโหลด" })),
+    )
+}
+
+async fn excel_sheets_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<PathRequest>,
+) -> impl IntoResponse {
+    match state
+        .send_worker_action(json!({ "action": "excel_sheets", "path": req.path }))
+        .await
+    {
+        Ok(val) => (StatusCode::OK, Json(val)),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err, "sheets": [] })),
+        ),
+    }
+}
+
+async fn export_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ExportRequest>,
+) -> Response {
+    let ext = match req.format.as_str() {
+        "csv" => "csv",
+        "xlsx" => "xlsx",
+        "parquet" => "parquet",
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "รูปแบบไฟล์ไม่ถูกต้อง" })),
+            )
+                .into_response();
+        }
+    };
+
+    let export_dir = state.runtime_dir.join("exports");
+    let _ = fs::create_dir_all(&export_dir);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let temp_file = export_dir.join(format!("export_{stamp}.{ext}"));
+
+    let worker_res = state
+        .send_worker_action(json!({
+            "action": "export",
+            "var_name": req.var_name,
+            "format": ext,
+            "out_path": temp_file.to_string_lossy()
+        }))
+        .await;
+
+    match worker_res {
+        Ok(val) if val.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
+            match fs::read(&temp_file) {
+                Ok(bytes) => {
+                    let _ = fs::remove_file(&temp_file);
+                    let content_type = match ext {
+                        "csv" => "text/csv; charset=utf-8",
+                        "xlsx" => {
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        }
+                        _ => "application/octet-stream",
+                    };
+                    let clean_var: String = req
+                        .var_name
+                        .chars()
+                        .filter(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    let base = if clean_var.is_empty() || clean_var == "__last_df__" {
+                        "polars_export".to_string()
+                    } else {
+                        clean_var
+                    };
+                    let disposition = format!("attachment; filename=\"{base}.{ext}\"");
+                    (
+                        StatusCode::OK,
+                        [
+                            (header::CONTENT_TYPE, content_type.to_string()),
+                            (header::CONTENT_DISPOSITION, disposition),
+                        ],
+                        bytes,
+                    )
+                        .into_response()
+                }
+                Err(e) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": format!("อ่านไฟล์ส่งออกไม่สำเร็จ: {e}") })),
+                )
+                    .into_response(),
+            }
+        }
+        Ok(val) => {
+            let _ = fs::remove_file(&temp_file);
+            (StatusCode::BAD_REQUEST, Json(val)).into_response()
+        }
+        Err(err) => {
+            let _ = fs::remove_file(&temp_file);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err })),
+            )
+                .into_response()
+        }
+    }
+}
+
 fn parse_requested_port() -> Option<u16> {
     let args: Vec<String> = env::args().collect();
     for i in 1..args.len() {
@@ -385,20 +1470,66 @@ fn parse_requested_port() -> Option<u16> {
     None
 }
 
+fn should_open_browser() -> bool {
+    if env::args().any(|a| a == "--no-browser") {
+        return false;
+    }
+    if env::var_os("CI").is_some() {
+        return false;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
+            return false;
+        }
+    }
+    true
+}
+
+fn open_browser_automatically(url: &str) {
+    let url_owned = url.to_string();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let _ = std::process::Command::new("rundll32.exe")
+                .args(["url.dll,FileProtocolHandler", &url_owned])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("open").arg(&url_owned).spawn();
+        }
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let _ = std::process::Command::new("xdg-open")
+                .arg(&url_owned)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
+    });
+}
+
 async fn bind_local_server() -> Result<TcpListener, String> {
     if let Some(port) = parse_requested_port() {
-        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         return TcpListener::bind(addr)
             .await
             .map_err(|e| format!("ไม่สามารถเปิดพอร์ต 127.0.0.1:{port} ได้: {e}"));
     }
 
-    // ลองพอร์ตมาตรฐาน 8765 ก่อน หากไม่ว่างให้ขอพอร์ตว่างจาก OS อัตโนมัติ
-    let default_addr = SocketAddr::from(([127, 0, 0, 1], 8765));
+    let default_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 8765));
     match TcpListener::bind(default_addr).await {
         Ok(listener) => Ok(listener),
         Err(_) => {
-            let fallback_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+            let fallback_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
             TcpListener::bind(fallback_addr)
                 .await
                 .map_err(|e| format!("ไม่สามารถหาพอร์ตว่างบน 127.0.0.1 ได้: {e}"))
@@ -408,13 +1539,18 @@ async fn bind_local_server() -> Result<TcpListener, String> {
 
 #[tokio::main]
 async fn main() {
-    let (python_bin, worker_script) = match prepare_embedded_runtime() {
+    let (runtime_dir, python_bin, worker_script) = match prepare_embedded_runtime() {
         Ok(paths) => paths,
         Err(err) => {
             eprintln!("เกิดข้อผิดพลาดในการเตรียม Runtime: {err}");
             std::process::exit(1);
         }
     };
+
+    let workspace_dir = env::current_dir()
+        .unwrap_or_else(|_| runtime_dir.clone())
+        .join("workspace_data");
+    let _ = fs::create_dir_all(&workspace_dir);
 
     let initial_worker = match PythonWorker::spawn(&python_bin, &worker_script).await {
         Ok(worker) => {
@@ -430,16 +1566,50 @@ async fn main() {
         }
     };
 
+    let initial_pid = initial_worker.as_ref().and_then(|w| w.pid);
+    let mut sys = System::new_all().expect("ไม่สามารถเริ่มต้นระบบอ่านค่า CPU/RAM ได้");
+    sys.refresh_cpu_all();
+    sys.refresh_memory();
+
     let state = Arc::new(AppState {
+        runtime_dir,
+        workspace_dir,
         python_bin,
         worker_script,
-        worker: Mutex::new(initial_worker),
+        worker: TokioMutex::new(initial_worker),
+        active_pid: StdMutex::new(initial_pid),
+        interrupted: AtomicBool::new(false),
+        sys: StdMutex::new(sys),
     });
 
     let app = Router::new()
         .route("/", get(index_handler))
+        .route("/assets/codemirror.css", get(codemirror_css_handler))
+        .route("/assets/codemirror.js", get(codemirror_js_handler))
+        .route("/vendor/vega.js", get(vega_js_handler))
+        .route("/vendor/vega-lite.js", get(vega_lite_js_handler))
+        .route("/vendor/vega-embed.js", get(vega_embed_js_handler))
+        .route("/vendor/leaflet.js", get(leaflet_js_handler))
+        .route("/vendor/leaflet.css", get(leaflet_css_handler))
+        .route("/vendor/leaflet-heat.js", get(leaflet_heat_js_handler))
+        .route("/api/system", get(system_status_handler))
         .route("/api/run", post(run_handler))
+        .route("/api/interrupt", post(interrupt_handler))
+        .route("/api/format", post(format_handler))
+        .route("/api/complete", post(complete_handler))
+        .route("/api/variables", get(variables_list_handler))
+        .route("/api/variables/inspect", post(variables_inspect_handler))
+        .route("/api/variables/delete", post(variables_delete_handler))
+        .route("/api/variables/clear", post(variables_clear_handler))
         .route("/api/reset", post(reset_handler))
+        .route("/api/fs", get(fs_list_handler))
+        .route("/api/pick-file", post(native_pick_file_handler))
+        .route(
+            "/api/upload",
+            post(upload_file_handler).layer(DefaultBodyLimit::max(512 * 1024 * 1024)),
+        )
+        .route("/api/excel-sheets", post(excel_sheets_handler))
+        .route("/api/export", post(export_handler))
         .with_state(state.clone());
 
     let listener = match bind_local_server().await {
@@ -451,10 +1621,15 @@ async fn main() {
     };
 
     let local_addr = listener.local_addr().expect("อ่าน local_addr ไม่สำเร็จ");
+    let url = format!("http://{local_addr}");
     println!("======================================================");
-    println!("Polars ETL Notebook พร้อมใช้งานที่: http://{local_addr}");
-    println!("กด Ctrl + C เพื่อปิดโปรแกรม");
+    println!("Polars ETL Notebook พร้อมใช้งานที่: {url}");
+    println!("(กำลังเปิดเว็บเบราว์เซอร์อัตโนมัติ... กด Ctrl + C เพื่อปิดโปรแกรม)");
     println!("======================================================");
+
+    if should_open_browser() {
+        open_browser_automatically(&url);
+    }
 
     let state_for_shutdown = state.clone();
     let shutdown_signal = async move {

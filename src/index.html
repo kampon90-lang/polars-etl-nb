@@ -4,365 +4,832 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Polars ETL Notebook</title>
+  <link rel="stylesheet" href="/assets/codemirror.css" />
+  <link rel="stylesheet" href="/vendor/leaflet.css" />
+  <script src="/assets/codemirror.js"></script>
+  <script src="/vendor/vega.js"></script>
+  <script src="/vendor/vega-lite.js"></script>
+  <script src="/vendor/vega-embed.js"></script>
+  <script src="/vendor/leaflet.js"></script>
+  <script src="/vendor/leaflet-heat.js"></script>
   <style>
     :root {
-      --bg-main: #0f1117;
-      --bg-panel: #171b24;
-      --bg-editor: #12151d;
-      --bg-header: #1d2230;
-      --border: #2a3142;
-      --border-focus: #4f8cff;
-      --text-main: #e6edf3;
-      --text-muted: #8b949e;
-      --accent: #4f8cff;
-      --accent-hover: #6ba0ff;
-      --success: #2ea043;
-      --warning: #d29922;
-      --danger: #f85149;
+      --bg-main: #141517;
+      --bg-panel: #1c1d21;
+      --bg-header: #23252a;
+      --bg-elevated: #2b2e35;
+      --border: #32363f;
+      --border-focus: #57738c;
+      --text-main: #e2e4e9;
+      --text-muted: #9398a3;
+      --accent: #355673;
+      --accent-hover: #42698a;
+      --success: #2c6e49;
+      --success-hover: #368558;
+      --warning: #b58428;
+      --danger: #c94a4a;
+      --dtype-color: #8faec7;
       --font-ui: "Sarabun", "Noto Sans Thai", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, monospace;
     }
-
     * { box-sizing: border-box; }
-
     body {
       margin: 0;
       background: var(--bg-main);
       color: var(--text-main);
       font-family: var(--font-ui);
       line-height: 1.5;
+      overflow-x: hidden;
     }
-
     .topbar {
       position: sticky;
       top: 0;
-      z-index: 100;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 12px 24px;
-      background: rgba(23, 27, 36, 0.95);
+      z-index: 90;
+      background: rgba(28, 29, 33, 0.96);
       backdrop-filter: blur(8px);
       border-bottom: 1px solid var(--border);
-    }
-
-    .brand {
+      padding: 10px 20px;
       display: flex;
-      align-items: center;
-      gap: 12px;
+      flex-direction: column;
+      gap: 8px;
     }
-
-    .brand h1 {
-      margin: 0;
-      font-size: 1.1rem;
-      font-weight: 700;
-      letter-spacing: 0.2px;
-    }
-
-    .status-pill {
+    .topbar-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand h1 { margin: 0; font-size: 1.04rem; font-weight: 700; color: #eceef2; }
+    .pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      font-size: 0.8rem;
+      font-size: 0.77rem;
       padding: 3px 10px;
       border-radius: 999px;
       background: var(--bg-header);
       border: 1px solid var(--border);
       color: var(--text-muted);
+      font-family: var(--font-mono);
     }
-
-    .status-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--success);
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #469567; }
+    .pill.busy .status-dot {
+      background: var(--warning);
+      animation: pulse-dot 1s ease-in-out infinite;
     }
+    .pill.error .status-dot { background: var(--danger); }
+    .metrics-bar, .toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .divider { width: 1px; height: 20px; background: var(--border); margin: 0 2px; }
 
-    .status-pill.busy .status-dot { background: var(--warning); }
-    .status-pill.error .status-dot { background: var(--danger); }
-
-    .toolbar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-
-    button {
+    button, select.cell-type-select {
       font-family: var(--font-ui);
-      font-size: 0.85rem;
+      font-size: 0.82rem;
       font-weight: 500;
       color: var(--text-main);
       background: var(--bg-header);
       border: 1px solid var(--border);
       border-radius: 6px;
-      padding: 6px 12px;
+      padding: 5px 11px;
       cursor: pointer;
-      transition: background 0.15s, border-color 0.15s;
+      transition: background 0.14s, border-color 0.14s;
     }
+    button:hover:not(:disabled), select.cell-type-select:hover { background: var(--bg-elevated); border-color: #484d59; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary { background: var(--accent); border-color: #466d8f; color: #f0f4f8; }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+    button.success-btn { background: var(--success); border-color: #3b875c; color: #f0f7f3; }
+    button.success-btn:hover:not(:disabled) { background: var(--success-hover); }
+    button.subtle-highlight { background: #262b33; border-color: #414b59; color: #dce3ec; }
+    button.subtle-highlight:hover:not(:disabled) { background: #303742; border-color: #546275; }
+    button.warn { border-color: rgba(181, 132, 40, 0.5); color: #deb868; }
+    button.danger:hover:not(:disabled) { border-color: var(--danger); color: #ef8686; }
 
-    button:hover:not(:disabled) {
-      background: #262d3f;
-      border-color: #3d4760;
-    }
-
-    button:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    button.primary {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #fff;
-    }
-
-    button.primary:hover:not(:disabled) {
-      background: var(--accent-hover);
-    }
-
-    button.danger:hover:not(:disabled) {
-      border-color: var(--danger);
-      color: #ff7b72;
-    }
-
-    .container {
-      max-width: 1220px;
-      margin: 24px auto 80px;
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 330px;
+      gap: 18px;
+      max-width: 1620px;
+      margin: 18px auto 80px;
       padding: 0 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
+      align-items: start;
     }
+    .workspace.sidebar-hidden { grid-template-columns: minmax(0, 1fr); }
+    .workspace.sidebar-hidden .var-sidebar { display: none; }
+    @media (max-width: 1024px) { .workspace { grid-template-columns: minmax(0, 1fr); } }
 
+    .cells-column { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
     .cell {
       background: var(--bg-panel);
       border: 1px solid var(--border);
-      border-radius: 10px;
+      border-radius: 9px;
       overflow: hidden;
       transition: border-color 0.15s;
     }
+    .cell.active-cell { border-color: var(--border-focus); box-shadow: 0 0 0 1px rgba(87, 115, 140, 0.22); }
+    .cell.md-rendered-cell { background: #191a1e; border-color: #292c34; }
+    .cell.md-rendered-cell.active-cell { border-color: var(--border-focus); }
+    .cell.running-cell {
+      border-color: var(--warning) !important;
+      box-shadow: 0 0 0 1px rgba(181, 132, 40, 0.35);
+      position: relative;
+    }
 
-    .cell:focus-within {
-      border-color: var(--border-focus);
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.8); }
+    }
+    @keyframes indeterminate-bar {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(300%); }
+    }
+    .cell-progress-track {
+      height: 3px;
+      width: 100%;
+      background: rgba(181, 132, 40, 0.16);
+      overflow: hidden;
+      display: none;
+    }
+    .cell.running-cell .cell-progress-track { display: block; }
+    .cell-progress-bar {
+      height: 100%;
+      width: 35%;
+      background: linear-gradient(90deg, transparent, #deb868, transparent);
+      animation: indeterminate-bar 1.2s ease-in-out infinite;
+    }
+    .spinner {
+      width: 15px;
+      height: 15px;
+      border: 2px solid rgba(222, 184, 104, 0.25);
+      border-top-color: #deb868;
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+      flex-shrink: 0;
+    }
+    .running-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: rgba(181, 132, 40, 0.1);
+      border: 1px solid rgba(181, 132, 40, 0.45);
+      color: #f0d394;
+      font-size: 0.84rem;
+    }
+    .running-banner-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .running-timer {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: #f6e1ad;
+    }
+    .running-stats {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      color: #cbd5e1;
+      background: rgba(15, 23, 42, 0.55);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .old-output-dimmed {
+      opacity: 0.42;
+      pointer-events: none;
+    }
+    .toast-notice {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      z-index: 999;
+      background: #242832;
+      color: #f0d394;
+      border: 1px solid rgba(181, 132, 40, 0.65);
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 0.84rem;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: opacity 0.18s, transform 0.18s;
+    }
+    .toast-notice.show {
+      opacity: 1;
+      transform: translateY(0);
     }
 
     .cell-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 6px 12px;
+      padding: 5px 12px;
       background: var(--bg-header);
       border-bottom: 1px solid var(--border);
+      gap: 8px;
+      flex-wrap: wrap;
     }
-
-    .cell-meta {
-      display: flex;
-      align-items: center;
-      gap: 10px;
+    .cell.md-rendered-cell .cell-header {
+      background: rgba(35, 37, 42, 0.55);
+      border-bottom-color: #262930;
+    }
+    .cell-meta { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--text-muted); }
+    .exec-count { color: #9db6cc; font-weight: 600; min-width: 28px; }
+    .md-badge {
       font-family: var(--font-mono);
-      font-size: 0.8rem;
-      color: var(--text-muted);
-    }
-
-    .exec-count {
-      color: var(--accent);
+      font-size: 0.71rem;
       font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 4px;
+      background: #2b303b;
+      color: #b8c4d4;
+      border: 1px solid #3c4352;
     }
-
-    .cell-actions {
-      display: flex;
-      gap: 6px;
+    select.cell-type-select {
+      padding: 2px 7px;
+      font-size: 0.75rem;
+      border-radius: 5px;
+      background: #1b1d22;
+      color: #cfd4dc;
     }
+    .cell-actions { display: flex; gap: 5px; flex-wrap: wrap; }
+    .cell-actions button { padding: 3px 8px; font-size: 0.75rem; }
 
-    .cell-actions button {
-      padding: 3px 9px;
-      font-size: 0.78rem;
+    .sig-banner {
+      display: none;
+      padding: 5px 12px;
+      background: #20262e;
+      border-bottom: 1px solid #323c4a;
+      color: #b5cadb;
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      white-space: nowrap;
+      overflow-x: auto;
     }
+    .sig-banner.visible { display: block; }
 
-    .code-editor {
+    .fallback-editor {
       width: 100%;
-      min-height: 76px;
-      padding: 12px 14px;
-      background: var(--bg-editor);
-      color: #f0f6fc;
+      min-height: 90px;
+      background: #17181c;
+      color: var(--text-main);
       border: none;
       outline: none;
-      resize: vertical;
+      padding: 12px;
       font-family: var(--font-mono);
-      font-size: 0.9rem;
+      font-size: 0.89rem;
       line-height: 1.55;
-      tab-size: 4;
+      resize: vertical;
       display: block;
     }
+    .CodeMirror {
+      height: auto;
+      min-height: 76px;
+      font-family: var(--font-mono);
+      font-size: 0.89rem;
+      line-height: 1.55;
+      background: #17181c !important;
+      padding: 6px 0;
+    }
+    .CodeMirror-scroll { min-height: 64px; max-height: 520px; }
+    .CodeMirror-gutters { background: #1b1d21 !important; border-right: 1px solid #282b32 !important; }
+    .CodeMirror-hints {
+      background: #22242a !important;
+      border: 1px solid #434854 !important;
+      border-radius: 7px !important;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6) !important;
+      padding: 4px !important;
+      font-family: var(--font-mono) !important;
+      font-size: 0.82rem !important;
+      z-index: 9999 !important;
+      max-width: 520px;
+      max-height: 280px !important;
+    }
+    .CodeMirror-hint {
+      color: var(--text-main) !important;
+      padding: 4px 9px !important;
+      border-radius: 4px !important;
+      display: flex !important;
+      justify-content: space-between !important;
+      align-items: center !important;
+      gap: 18px;
+    }
+    li.CodeMirror-hint-active { background: var(--accent) !important; color: #fff !important; }
+    .hint-meta { opacity: 0.72; font-size: 0.72rem; flex-shrink: 0; }
+
+    /* Markdown Rendered View */
+    .markdown-preview {
+      padding: 16px 22px;
+      color: var(--text-main);
+      font-size: 0.95rem;
+      line-height: 1.7;
+      cursor: text;
+    }
+    .markdown-preview:hover { background: rgba(255, 255, 255, 0.01); }
+    .markdown-empty-placeholder { color: var(--text-muted); font-style: italic; font-size: 0.88rem; }
+    .markdown-preview h1, .markdown-preview h2, .markdown-preview h3, .markdown-preview h4 {
+      margin: 0.6em 0 0.4em;
+      color: #f0f2f5;
+      font-weight: 700;
+      line-height: 1.35;
+    }
+    .markdown-preview h1:first-child, .markdown-preview h2:first-child, .markdown-preview h3:first-child { margin-top: 0; }
+    .markdown-preview h1 { font-size: 1.5rem; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+    .markdown-preview h2 { font-size: 1.25rem; padding-bottom: 4px; border-bottom: 1px solid #282b33; }
+    .markdown-preview h3 { font-size: 1.08rem; }
+    .markdown-preview h4 { font-size: 0.98rem; color: #cfd5df; }
+    .markdown-preview p { margin: 0.5em 0; }
+    .markdown-preview p:first-child { margin-top: 0; }
+    .markdown-preview p:last-child { margin-bottom: 0; }
+    .markdown-preview ul, .markdown-preview ol { margin: 0.45em 0; padding-left: 24px; }
+    .markdown-preview li { margin: 0.2em 0; }
+    .markdown-preview blockquote {
+      margin: 0.65em 0;
+      padding: 6px 14px;
+      border-left: 3px solid #57738c;
+      background: #1e2127;
+      color: #c3c9d4;
+      border-radius: 0 6px 6px 0;
+    }
+    .markdown-preview code {
+      font-family: var(--font-mono);
+      font-size: 0.84em;
+      background: #252830;
+      color: #d6deeb;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid #323640;
+    }
+    .markdown-preview pre {
+      margin: 0.7em 0;
+      padding: 11px 14px;
+      background: #131418;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      overflow-x: auto;
+    }
+    .markdown-preview pre code {
+      background: none;
+      border: none;
+      padding: 0;
+      font-size: 0.84rem;
+      color: #dfe3ea;
+    }
+    .markdown-preview hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
+    .markdown-preview a { color: #8ab4d8; text-decoration: underline; }
+    .markdown-preview table {
+      border-collapse: collapse;
+      margin: 0.7em 0;
+      font-size: 0.88rem;
+      width: auto;
+      min-width: 280px;
+    }
+    .markdown-preview th, .markdown-preview td {
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      text-align: left;
+    }
+    .markdown-preview th { background: #22252c; font-weight: 600; }
 
     .cell-output {
       border-top: 1px solid var(--border);
       padding: 12px 14px;
-      background: #131720;
+      background: #18191d;
       display: flex;
       flex-direction: column;
       gap: 10px;
     }
-
-    .cell-output:empty {
-      display: none;
-    }
-
+    .cell-output:empty { display: none; }
     .stream-box {
       margin: 0;
       padding: 10px 12px;
       border-radius: 6px;
       font-family: var(--font-mono);
-      font-size: 0.84rem;
+      font-size: 0.83rem;
       white-space: pre-wrap;
       word-break: break-word;
-      background: #0d1017;
+      background: #121316;
       border: 1px solid var(--border);
     }
+    .stream-stderr { border-color: rgba(181, 132, 40, 0.45); color: #deb868; }
+    .stream-error { border-color: rgba(201, 74, 74, 0.5); background: rgba(201, 74, 74, 0.07); color: #eda4a4; }
+    .lazy-warning { padding: 10px 12px; border-radius: 6px; background: rgba(181, 132, 40, 0.1); border: 1px solid rgba(181, 132, 40, 0.45); color: #deb868; font-size: 0.86rem; }
 
-    .stream-stderr {
-      border-color: rgba(210, 153, 34, 0.5);
-      color: #f2cc60;
-    }
+    .df-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.81rem; color: var(--text-muted); }
+    .df-export-btns { display: flex; gap: 5px; }
+    .df-export-btns button { padding: 2px 8px; font-size: 0.74rem; }
+    .table-wrap { overflow-x: auto; max-height: 430px; border: 1px solid var(--border); border-radius: 6px; }
+    table.df-table { width: 100%; border-collapse: collapse; font-size: 0.83rem; background: #141518; }
+    table.df-table th, table.df-table td { padding: 6px 11px; border-bottom: 1px solid #25272e; border-right: 1px solid #25272e; text-align: left; white-space: nowrap; }
+    table.df-table th { position: sticky; top: 0; background: #212329; z-index: 2; vertical-align: top; }
+    table.df-table tr:hover td { background: #1c1e24; }
+    .col-name { font-weight: 600; color: #e8eaed; }
+    .col-dtype { display: block; margin-top: 2px; font-family: var(--font-mono); font-size: 0.71rem; color: var(--dtype-color); }
+    .row-idx { color: var(--text-muted); font-family: var(--font-mono); font-size: 0.74rem; text-align: right !important; background: #181a1f; width: 42px; }
+    .num-cell { text-align: right !important; font-family: var(--font-mono); }
+    .null-badge { font-family: var(--font-mono); font-size: 0.74rem; font-style: italic; color: #717682; }
 
-    .stream-error {
-      border-color: rgba(248, 81, 73, 0.55);
-      background: rgba(248, 81, 73, 0.08);
-      color: #ffa198;
-    }
-
-    .lazy-warning {
+    /* Vega-Lite & Leaflet Visualization Containers */
+    .viz-card {
+      background: #141518;
+      border: 1px solid var(--border);
+      border-radius: 7px;
       padding: 10px 12px;
-      border-radius: 6px;
-      background: rgba(210, 153, 34, 0.12);
-      border: 1px solid rgba(210, 153, 34, 0.5);
-      color: #f2cc60;
-      font-size: 0.88rem;
-    }
-
-    .df-summary {
       display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .viz-toolbar {
+      display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      font-size: 0.82rem;
+      gap: 8px;
+      font-size: 0.81rem;
       color: var(--text-muted);
     }
-
-    .table-wrap {
+    .viz-toolbar button { padding: 3px 9px; font-size: 0.75rem; }
+    .vega-host {
       overflow-x: auto;
-      max-height: 440px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
+      padding: 6px 2px;
     }
-
-    table.df-table {
+    .vega-embed summary {
+      background: var(--bg-header) !important;
+      color: var(--text-main) !important;
+      border: 1px solid var(--border) !important;
+    }
+    .vega-embed .vega-actions {
+      background: var(--bg-header) !important;
+      border: 1px solid var(--border) !important;
+    }
+    .vega-embed .vega-actions a {
+      color: var(--text-main) !important;
+    }
+    .map-host {
       width: 100%;
-      border-collapse: collapse;
-      font-size: 0.85rem;
-      background: #0e121a;
+      height: 460px;
+      border-radius: 6px;
+      border: 1px solid #2b2f38;
+      background: #0f131a;
+      z-index: 1;
     }
-
-    table.df-table th,
-    table.df-table td {
-      padding: 7px 12px;
-      border-bottom: 1px solid #202636;
-      border-right: 1px solid #202636;
+    .leaflet-container {
+      background: #0f131a !important;
+      font-family: var(--font-ui) !important;
+    }
+    .leaflet-popup-content-wrapper, .leaflet-popup-tip {
+      background: #1c1e24 !important;
+      color: #e2e4e9 !important;
+      border: 1px solid #3c4250;
+    }
+    .leaflet-popup-content {
+      margin: 10px 12px !important;
+      font-size: 0.82rem !important;
+    }
+    .map-popup-table {
+      border-collapse: collapse;
+      width: 100%;
+      font-size: 0.8rem;
+    }
+    .map-popup-table th {
       text-align: left;
+      color: #9bb4cb;
+      padding: 2px 8px 2px 0;
+      vertical-align: top;
       white-space: nowrap;
     }
-
-    table.df-table th {
-      position: sticky;
-      top: 0;
-      background: #1b2130;
-      z-index: 2;
-      vertical-align: top;
+    .map-popup-table td {
+      color: #eceef2;
+      padding: 2px 0;
+      word-break: break-word;
     }
-
-    table.df-table tr:hover td {
-      background: #161c28;
+    .leaflet-control-layers {
+      background: rgba(28, 30, 36, 0.94) !important;
+      color: #e2e4e9 !important;
+      border: 1px solid #3c4250 !important;
+      border-radius: 6px !important;
     }
-
-    .col-name {
-      font-weight: 600;
-      color: #f0f6fc;
-    }
-
-    .col-dtype {
-      display: block;
-      margin-top: 2px;
-      font-family: var(--font-mono);
-      font-size: 0.72rem;
-      font-weight: 400;
-      color: #79c0ff;
-    }
-
-    .row-idx {
-      color: var(--text-muted);
-      font-family: var(--font-mono);
+    .map-legend {
+      background: rgba(24, 26, 32, 0.92);
+      color: #e2e4e9;
+      border: 1px solid #3c4250;
+      border-radius: 6px;
+      padding: 8px 10px;
       font-size: 0.76rem;
-      text-align: right !important;
-      background: #121722;
-      width: 44px;
+      max-height: 200px;
+      overflow-y: auto;
+      line-height: 1.45;
     }
-
-    .num-cell {
-      text-align: right !important;
-      font-family: var(--font-mono);
+    .map-legend-title {
+      font-weight: 700;
+      margin-bottom: 4px;
+      color: #b5cadb;
     }
-
-    .null-badge {
-      font-family: var(--font-mono);
-      font-size: 0.75rem;
-      font-style: italic;
-      color: #6e7681;
-    }
-
-    .footer-add {
+    .map-legend-item {
       display: flex;
-      justify-content: center;
-      margin-top: 8px;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .map-legend-swatch {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .var-sidebar {
+      position: sticky;
+      top: 102px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      overflow: hidden;
+      max-height: calc(100vh - 125px);
+      display: flex;
+      flex-direction: column;
+    }
+    .sidebar-header { padding: 9px 12px; background: var(--bg-header); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .sidebar-header h2 { margin: 0; font-size: 0.87rem; font-weight: 600; }
+    .var-list { padding: 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+    .var-empty { padding: 18px 10px; text-align: center; color: var(--text-muted); font-size: 0.82rem; }
+    .var-card { padding: 8px 10px; background: #17181c; border: 1px solid var(--border); border-radius: 7px; display: flex; flex-direction: column; gap: 4px; }
+    .var-card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .var-name { font-family: var(--font-mono); font-size: 0.83rem; font-weight: 600; color: #a7c0d8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .var-actions { display: flex; gap: 4px; }
+    .var-actions button { padding: 2px 6px; font-size: 0.72rem; }
+    .var-meta { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-muted); font-family: var(--font-mono); }
+    .footer-add { display: flex; justify-content: center; gap: 8px; margin-top: 6px; }
+
+    .modal-backdrop { display: none; position: fixed; inset: 0; z-index: 200; background: rgba(0, 0, 0, 0.72); align-items: center; justify-content: center; padding: 20px; }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      width: 100%;
+      max-width: 860px;
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+    }
+    .modal-header { padding: 12px 16px; background: var(--bg-header); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+    .modal-header h3 { margin: 0; font-size: 0.96rem; }
+    .modal-body { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+    .file-target-box { padding: 12px; background: #202329; border: 1px solid #39414d; border-radius: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .shortcut-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .shortcut-row button { font-size: 0.76rem; padding: 3px 9px; }
+    .fs-path-bar, .file-target-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .fs-path-bar input, .file-target-row input {
+      flex: 1;
+      min-width: 200px;
+      background: #131417;
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      padding: 7px 10px;
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+    }
+    .fs-list { max-height: 185px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; background: #141518; }
+    .fs-item { padding: 6px 12px; border-bottom: 1px solid #22252c; display: flex; justify-content: space-between; align-items: center; cursor: pointer; font-size: 0.83rem; user-select: none; }
+    .fs-item:hover { background: #22252d; }
+    .fs-item.selected { background: rgba(66, 105, 138, 0.28); }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 10px; }
+    .form-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; }
+    .form-field label { color: var(--text-muted); }
+    .form-field input, .form-field select {
+      background: #141518;
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      padding: 6px 9px;
+      border-radius: 6px;
+      font-family: var(--font-ui);
+      font-size: 0.83rem;
     }
   </style>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <h1>Polars ETL Notebook</h1>
-      <span id="kernelStatus" class="status-pill">
-        <span class="status-dot"></span>
-        <span id="kernelStatusText">พร้อมทำงาน (pl โหลดไว้แล้ว)</span>
-      </span>
+    <div class="topbar-row">
+      <div class="brand">
+        <h1>Polars ETL Notebook</h1>
+        <span id="kernelPill" class="pill">
+          <span class="status-dot"></span>
+          <span id="kernelStatusText">พร้อมทำงาน</span>
+        </span>
+      </div>
+      <div class="metrics-bar">
+        <span class="pill" id="cpuMetric">CPU: --</span>
+        <span class="pill" id="ramMetric">System RAM: --</span>
+        <span class="pill" id="kernelRamMetric">Kernel RAM: --</span>
+      </div>
     </div>
-    <div class="toolbar">
-      <button onclick="addCell()">+ เพิ่ม Cell</button>
-      <button class="primary" id="btnRunAll" onclick="runAllCells()">▶ Run All</button>
-      <button class="danger" onclick="resetKernel()">↻ Reset Kernel</button>
-      <button onclick="saveNotebook()">💾 Save (.json)</button>
-      <button onclick="document.getElementById('fileInput').click()">📂 Load (.json)</button>
-      <input id="fileInput" type="file" accept=".json,application/json" style="display:none" onchange="loadNotebook(event)" />
+
+    <div class="topbar-row">
+      <div class="toolbar">
+        <button onclick="addCell('', 'code')">+ Code</button>
+        <button onclick="addCell('', 'markdown')">+ Markdown</button>
+        <button class="primary" id="btnRunAll" onclick="runAllCells()">▶ Run All</button>
+        <button class="warn" id="btnStop" onclick="interruptKernel()" disabled>⏹ Stop</button>
+        <button onclick="clearAllOutputs()" title="ล้างเฉพาะผลลัพธ์ของทุก Cell (เก็บโค้ดและตัวแปรไว้)">🧹 Clear Outputs</button>
+        <button onclick="formatActiveCell()" title="จัดรูปแบบโค้ด PEP8 (Alt + F)">✨ Format (Alt+F)</button>
+        <span class="divider"></span>
+        <button class="subtle-highlight" onclick="openLoaderModal()">📥 โหลดไฟล์ข้อมูล (CSV / XLSX / Parquet / SHP)</button>
+        <span class="divider"></span>
+        <button onclick="saveIpynb()">💾 Save .ipynb</button>
+        <button onclick="exportPyScript()">🐍 Export .py</button>
+        <button onclick="document.getElementById('nbFileInput').click()">📂 Open (.ipynb/.json/.py)</button>
+        <input id="nbFileInput" type="file" accept=".ipynb,.json,.py" style="display:none" onchange="loadNotebookFile(event)" />
+      </div>
+      <div class="toolbar">
+        <button onclick="toggleVarSidebar()">📊 Variables (<span id="varCountBadge">0</span>)</button>
+        <button class="danger" onclick="resetKernel()">↻ Restart Kernel</button>
+      </div>
     </div>
   </header>
 
-  <main class="container">
-    <div id="notebookCells"></div>
-    <div class="footer-add">
-      <button onclick="addCell()">+ เพิ่ม Cell ด้านล่าง</button>
-    </div>
+  <main id="workspaceGrid" class="workspace">
+    <section class="cells-column">
+      <div id="notebookCells" style="display:flex;flex-direction:column;gap:16px;"></div>
+      <div class="footer-add">
+        <button onclick="addCell('', 'code')">+ เพิ่ม Code Cell</button>
+        <button onclick="addCell('', 'markdown')">+ เพิ่ม Markdown Cell</button>
+      </div>
+    </section>
+
+    <aside class="var-sidebar">
+      <div class="sidebar-header">
+        <h2>Variables Explorer</h2>
+        <div style="display:flex;gap:4px;">
+          <button onclick="refreshVariables()" title="รีเฟรชรายการตัวแปร">↻</button>
+          <button class="danger" onclick="clearAllVariables()" title="ล้างตัวแปรทั้งหมดเพื่อคืน RAM">🧹 ล้างทั้งหมด</button>
+        </div>
+      </div>
+      <div id="varListContainer" class="var-list">
+        <div class="var-empty">ยังไม่มีตัวแปรในหน่วยความจำ<br/>ลองรัน Cell เพื่อสร้าง DataFrame</div>
+      </div>
+    </aside>
   </main>
 
+  <!-- Modal 1: Data Loader -->
+  <div id="loaderModal" class="modal-backdrop" onclick="if(event.target===this)closeLoaderModal()">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>📥 เลือกและตั้งค่าไฟล์ข้อมูลเข้าสู่ Polars / GeoPandas (CSV / Excel / Parquet / JSON / SHP)</h3>
+        <button onclick="closeLoaderModal()">✕ ปิด</button>
+      </div>
+      <div class="modal-body">
+        <div class="file-target-box">
+          <label style="font-size:0.84rem;font-weight:600;color:#e2e4e9;">1. เลือกไฟล์ข้อมูล (กดปุ่ม Browse เพื่อเปิดหน้าต่างหาไฟล์ในเครื่อง):</label>
+          <div class="file-target-row">
+            <input id="selectedFilePath" type="text" style="color:#adc6de;" placeholder="กดปุ่ม Browse เลือกไฟล์... หรือวาง Path ไฟล์ที่นี่" oninput="onManualFilePathInput(this.value)" />
+            <button class="primary" id="btnNativePick" onclick="pickNativeFile()">📂 Browse เลือกไฟล์...</button>
+            <button onclick="document.getElementById('dataUploadInput').click()" title="อัปโหลดสำเนาไฟล์เข้าโฟลเดอร์ workspace_data">⬆️ อัปโหลดไฟล์</button>
+            <input id="dataUploadInput" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls,.parquet,.pq,.json,.ndjson,.jsonl,.shp,.geojson,.gpkg" style="display:none" onchange="handleFileUpload(this.files[0])" />
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <div style="font-size:0.79rem;color:var(--text-muted);">หรือคลิกสำรวจโฟลเดอร์ด้านล่างเพื่อเลือกไฟล์:</div>
+          <div id="fsShortcuts" class="shortcut-row"></div>
+          <div class="fs-path-bar">
+            <button onclick="browseParentDir()">⬆ โฟลเดอร์แม่</button>
+            <input id="fsCurrentPath" type="text" placeholder="ระบุ Path โฟลเดอร์เพื่อดูรายการไฟล์..." onkeydown="if(event.key==='Enter')browseDir(this.value)" />
+            <button onclick="browseDir(document.getElementById('fsCurrentPath').value)">🔍 ไปยังโฟลเดอร์</button>
+            <button id="btnPathBarBrowse" onclick="pickNativeFile()">📂 Browse...</button>
+          </div>
+          <div id="fsEntriesList" class="fs-list"></div>
+        </div>
+
+        <div style="font-size:0.84rem;font-weight:600;color:#e2e4e9;margin-top:2px;">2. ตั้งค่าการอ่านไฟล์:</div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label>ชื่อตัวแปรใน Python</label>
+            <input id="loaderVarName" type="text" value="df" />
+          </div>
+          <div class="form-field" id="execModeField">
+            <label>โหมดการประมวลผล</label>
+            <select id="loaderExecMode">
+              <option value="eager">DataFrame ปกติ (read_*)</option>
+              <option value="lazy">LazyFrame ประหยัด RAM (scan_*)</option>
+            </select>
+          </div>
+          <div class="form-field" id="csvSepField">
+            <label>ตัวคั่น CSV (Separator)</label>
+            <select id="loaderCsvSep">
+              <option value=",">จุลภาค , (Comma)</option>
+              <option value="|">ไปป์ | (Pipe)</option>
+              <option value="TAB">แท็บ \t (Tab / TSV)</option>
+              <option value=";">อัฒภาค ; (Semicolon)</option>
+            </select>
+          </div>
+          <div class="form-field" id="csvEncField">
+            <label>รหัสภาษา CSV (Encoding)</label>
+            <select id="loaderCsvEnc">
+              <option value="utf8">UTF-8 (มาตรฐาน)</option>
+              <option value="utf8-lossy">UTF-8 Lossy (ข้ามอักขระเสีย)</option>
+              <option value="cp874">CP874 / TIS-620 (ภาษาไทยระบบเก่า)</option>
+            </select>
+          </div>
+          <div class="form-field" id="csvSchemaField">
+            <label>โหมดตรวจชนิดข้อมูล CSV</label>
+            <select id="loaderCsvSchema">
+              <option value="full">สแกนละเอียด 100,000 แถว (แนะนำ)</option>
+              <option value="safe_str">ข้อความล้วน + ตัดช่องว่าง (ไม่พัง 100%)</option>
+              <option value="ignore_err">ข้ามค่าผิดชนิด (ignore_errors=True)</option>
+              <option value="default">มาตรฐาน Polars (100 แถวแรก)</option>
+            </select>
+          </div>
+          <div class="form-field" id="excelSheetField" style="display:none;">
+            <label>เลือก Sheet (Excel)</label>
+            <select id="loaderExcelSheet"></select>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;border-top:1px solid var(--border);">
+          <button onclick="insertLoaderCode(false)">+ แทรกเฉพาะโค้ดลง Cell</button>
+          <button class="success-btn" onclick="insertLoaderCode(true)">▶ โหลดเข้า Cell และรันทันที</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: Variable Inspector -->
+  <div id="inspectModal" class="modal-backdrop" onclick="if(event.target===this)closeInspectModal()">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="inspectModalTitle">ตัวอย่างข้อมูลตัวแปร</h3>
+        <button onclick="closeInspectModal()">✕ ปิด</button>
+      </div>
+      <div id="inspectModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toastNotice" class="toast-notice"></div>
+
   <script>
+    const AUTOSAVE_KEY = "polars_etl_notebook_autosave_v3";
+    const LEGACY_AUTOSAVE_KEY = "polars_etl_notebook_autosave_v2";
+    const HAS_CODEMIRROR = typeof window.CodeMirror !== "undefined";
+    const TRANSPARENT_TILE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    const MAP_PALETTE = [
+      "#38bdf8", "#f97316", "#22c55e", "#eab308", "#a855f7", "#ec4899",
+      "#14b8a6", "#f43f5e", "#84cc16", "#6366f1", "#fb923c", "#2dd4bf"
+    ];
+    let vendorCache = null;
     let cells = [];
+    let activeCellId = null;
     let isBusy = false;
+    let currentBrowseParent = null;
+    let autoHintTimer = null;
+
+    let runningCellId = null;
+    let runTimerInterval = null;
+    let runStartedAt = 0;
+    let isPollingMetrics = false;
+    let toastTimer = null;
+    let lastKernelMetrics = { cpu: 0, ramBytes: 0, alive: false };
 
     const DEFAULT_CELLS = [
       {
-        code: `# Polars ถูก import เป็น pl ไว้ให้พร้อมใช้แล้ว (กด Shift + Enter เพื่อรัน)\ndf = pl.DataFrame({\n    "รหัสพนักงาน": ["EMP-001", "EMP-002", "EMP-003", "EMP-004"],\n    "ชื่อ-นามสกุล": ["สมชาย ใจดี", "วิภาวี รักงาน", "กิตติพงศ์ สายดาต้า", "พิมพ์ชนก สุขสันต์"],\n    "แผนก": ["Data Engineering", "Finance", "Data Engineering", "Marketing"],\n    "เงินเดือน": [65000, 52000, 78000, None],\n})\ndf`
+        type: "markdown",
+        rendered: true,
+        code: [
+          "## รายงานการเตรียมข้อมูล วิเคราะห์สถิติ และแผนที่ด้วย Polars ETL",
+          "ดับเบิลคลิกที่กล่องข้อความนี้เพื่อแก้ไข **Markdown** แล้วกด `Shift + Enter` เพื่อแสดงผล",
+          "- รองรับ `pl` (Polars), `pd` (Pandas), `np` (NumPy), `gpd` (GeoPandas `.shp`), `alt` (Altair), `scipy`, `sklearn`",
+          "- รองรับฟังก์ชันสำเร็จรูป `plot_chart(...)`, `to_geodf(...)`, `plot_map(...)` แบบ Offline 100%"
+        ].join("\n")
       },
       {
-        code: `# ทดสอบใช้ตัวแปร df ต่อข้าม Cell เพื่อทำ ETL\nsummary = (\n    df.with_columns(pl.col("เงินเดือน").fill_null(50000))\n      .group_by("แผนก")\n      .agg([\n          pl.len().alias("จำนวนคน"),\n          pl.col("เงินเดือน").mean().round(2).alias("เงินเดือนเฉลี่ย"),\n          pl.col("เงินเดือน").sum().alias("รวมเงินเดือน"),\n      ])\n      .sort("รวมเงินเดือน", descending=True)\n)\nsummary`
+        type: "code",
+        rendered: false,
+        code: [
+          "# Shift+Enter: รัน Cell | Alt+F: จัดรูปแบบโค้ด | พิมพ์ pl. หรือ df. เพื่อดู Autocomplete สด",
+          "df = pl.DataFrame({",
+          '    "ตำบล": ["ดอนยายหนู", "ดอนยายหนู", "กุยบุรี", "สามกระทาย"],',
+          '    "โคเนื้อ": [2, 12, 18, 9],',
+          '    "ไก่พื้นเมือง": [28, 0, 45, 15],',
+          '    "LAT": ["12.1438", "12.1495", "12.0750", "12.1210"],',
+          '    "LONG": [99.9370, 99.9412, 99.8560, 99.8920],',
+          "})",
+          "df"
+        ].join("\n")
+      },
+      {
+        type: "code",
+        rendered: false,
+        code: [
+          "# ตัวอย่างกราฟ Interactive (Altair / Vega-Lite)",
+          'plot_chart(df, chart_type="bar", x="ตำบล", y="โคเนื้อ", color="ตำบล", title="จำนวนโคเนื้อแยกตามตำบล")'
+        ].join("\n")
       }
     ];
 
@@ -370,132 +837,700 @@
       return "cell_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
     }
 
-    function setStatus(state, text) {
-      const pill = document.getElementById("kernelStatus");
-      const label = document.getElementById("kernelStatusText");
-      pill.className = "status-pill" + (state ? " " + state : "");
-      label.textContent = text;
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
     }
 
-    function autoResize(textarea) {
-      textarea.style.height = "auto";
-      textarea.style.height = Math.max(76, textarea.scrollHeight) + "px";
+    function showToast(msg) {
+      const el = document.getElementById("toastNotice");
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
     }
 
-    function isNumericDtype(dtype) {
-      return /^(Int|UInt|Float|Decimal)/i.test(dtype);
+    function formatElapsedSec(ms) {
+      const sec = Math.max(0, ms) / 1000;
+      if (sec < 60) return `${sec.toFixed(1)}s`;
+      const m = Math.floor(sec / 60);
+      const s = (sec % 60).toFixed(1).padStart(4, "0");
+      return `${m}m ${s}s`;
     }
 
-    function createCellDOM(cellObj) {
-      const wrapper = document.createElement("div");
-      wrapper.className = "cell";
-      wrapper.id = cellObj.id;
+    function notifyBusyIfNeeded() {
+      if (!isBusy) return false;
+      const sec = runStartedAt ? formatElapsedSec(performance.now() - runStartedAt) : "";
+      showToast(
+        sec
+          ? `⏳ Kernel กำลังประมวลผลอยู่ (${sec}) — รอให้เสร็จหรือกด ⏹ Stop ก่อนครับ`
+          : "⏳ Kernel กำลังประมวลผลอยู่ — รอสักครู่หรือกด ⏹ Stop ก่อนครับ"
+      );
+      return true;
+    }
 
-      const header = document.createElement("div");
-      header.className = "cell-header";
+    // ======================== OFFLINE MARKDOWN PARSER ========================
 
-      const meta = document.createElement("div");
-      meta.className = "cell-meta";
-      const execBadge = document.createElement("span");
-      execBadge.className = "exec-count";
-      execBadge.textContent = cellObj.execCount ? `[${cellObj.execCount}]` : "[ ]";
-      const timingSpan = document.createElement("span");
-      timingSpan.className = "exec-time";
-      timingSpan.textContent = cellObj.elapsedMs != null ? `${cellObj.elapsedMs} ms` : "";
-      meta.appendChild(execBadge);
-      meta.appendChild(timingSpan);
-
-      const actions = document.createElement("div");
-      actions.className = "cell-actions";
-
-      const btnRun = document.createElement("button");
-      btnRun.className = "primary";
-      btnRun.textContent = "▶ Run";
-      btnRun.title = "Shift + Enter";
-      btnRun.onclick = () => runCell(cellObj.id, false);
-
-      const btnUp = document.createElement("button");
-      btnUp.textContent = "↑";
-      btnUp.title = "เลื่อนขึ้น";
-      btnUp.onclick = () => moveCell(cellObj.id, -1);
-
-      const btnDown = document.createElement("button");
-      btnDown.textContent = "↓";
-      btnDown.title = "เลื่อนลง";
-      btnDown.onclick = () => moveCell(cellObj.id, 1);
-
-      const btnAddBelow = document.createElement("button");
-      btnAddBelow.textContent = "+ แทรก";
-      btnAddBelow.title = "แทรก Cell ด้านล่าง";
-      btnAddBelow.onclick = () => addCellAfter(cellObj.id);
-
-      const btnDel = document.createElement("button");
-      btnDel.className = "danger";
-      btnDel.textContent = "ลบ";
-      btnDel.onclick = () => deleteCell(cellObj.id);
-
-      actions.append(btnRun, btnUp, btnDown, btnAddBelow, btnDel);
-      header.append(meta, actions);
-
-      const editor = document.createElement("textarea");
-      editor.className = "code-editor";
-      editor.spellcheck = false;
-      editor.placeholder = "# เขียนโค้ด Python + Polars ที่นี่ (กด Shift + Enter เพื่อรัน)...";
-      editor.value = cellObj.code;
-
-      editor.addEventListener("input", () => {
-        cellObj.code = editor.value;
-        autoResize(editor);
+    function parseInlineMarkdown(rawText) {
+      const codeSpans = [];
+      let text = escapeHtml(rawText).replace(/`([^`]+)`/g, (_, code) => {
+        const idx = codeSpans.push(`<code>${code}</code>`) - 1;
+        return `\x00CODE${idx}\x00`;
       });
 
-      editor.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && e.shiftKey) {
-          e.preventDefault();
-          runCell(cellObj.id, true);
-        } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-          e.preventDefault();
-          runCell(cellObj.id, false);
-        } else if (e.key === "Tab") {
-          e.preventDefault();
-          const start = editor.selectionStart;
-          const end = editor.selectionEnd;
-          editor.value = editor.value.substring(0, start) + "    " + editor.value.substring(end);
-          editor.selectionStart = editor.selectionEnd = start + 4;
-          cellObj.code = editor.value;
-        }
-      });
+      text = text.replace(
+        /\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+      );
+      text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      text = text.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+      text = text.replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+      text = text.replace(/~~([^~]+)~~/g, "<del>$1</del>");
 
-      const output = document.createElement("div");
-      output.className = "cell-output";
-      if (cellObj.lastResponse) {
-        renderOutputInto(output, cellObj.lastResponse);
+      return text.replace(/\x00CODE(\d+)\x00/g, (_, idx) => codeSpans[Number(idx)]);
+    }
+
+    function renderMarkdownToHtml(mdText) {
+      const trimmed = (mdText || "").trim();
+      if (!trimmed) {
+        return '<span class="markdown-empty-placeholder">ดับเบิลคลิกเพื่อพิมพ์ข้อความ Markdown...</span>';
       }
 
-      wrapper.append(header, editor, output);
-      requestAnimationFrame(() => autoResize(editor));
-      return wrapper;
+      const codeBlocks = [];
+      const normalized = mdText.replace(/\r\n/g, "\n").replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, body) => {
+        const langAttr = lang ? ` data-lang="${escapeHtml(lang)}"` : "";
+        const html = `<pre${langAttr}><code>${escapeHtml(body.replace(/\n$/, ""))}</code></pre>`;
+        const idx = codeBlocks.push(html) - 1;
+        return `\n@@CODEBLOCK_${idx}@@\n`;
+      });
+
+      const lines = normalized.split("\n");
+      const out = [];
+      let i = 0;
+
+      while (i < lines.length) {
+        const line = lines[i];
+        const trimLine = line.trim();
+
+        if (!trimLine) {
+          i++;
+          continue;
+        }
+
+        const cbMatch = trimLine.match(/^@@CODEBLOCK_(\d+)@@$/);
+        if (cbMatch) {
+          out.push(codeBlocks[Number(cbMatch[1])]);
+          i++;
+          continue;
+        }
+
+        const headingMatch = line.match(/^(#{1,6})\s+(.*)$/);
+        if (headingMatch) {
+          const level = headingMatch[1].length;
+          out.push(`<h${level}>${parseInlineMarkdown(headingMatch[2].trim())}</h${level}>`);
+          i++;
+          continue;
+        }
+
+        if (/^(?:---|\*\*\*|___)\s*$/.test(trimLine)) {
+          out.push("<hr />");
+          i++;
+          continue;
+        }
+
+        if (/^>\s?/.test(trimLine)) {
+          const quoteLines = [];
+          while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+            quoteLines.push(parseInlineMarkdown(lines[i].trim().replace(/^>\s?/, "")));
+            i++;
+          }
+          out.push(`<blockquote>${quoteLines.join("<br />")}</blockquote>`);
+          continue;
+        }
+
+        if (
+          line.includes("|") &&
+          i + 1 < lines.length &&
+          /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])
+        ) {
+          const splitRow = (r) =>
+            r.trim().replace(/^\||\|$/g, "").split("|").map((c) => parseInlineMarkdown(c.trim()));
+          const headers = splitRow(lines[i]);
+          i += 2;
+          const bodyRows = [];
+          while (i < lines.length && lines[i].includes("|") && lines[i].trim() !== "") {
+            bodyRows.push(splitRow(lines[i]));
+            i++;
+          }
+          const thHtml = headers.map((h) => `<th>${h}</th>`).join("");
+          const tbHtml = bodyRows
+            .map((r) => `<tr>${headers.map((_, idx) => `<td>${r[idx] || ""}</td>`).join("")}</tr>`)
+            .join("");
+          out.push(`<table><thead><tr>${thHtml}</tr></thead><tbody>${tbHtml}</tbody></table>`);
+          continue;
+        }
+
+        if (/^\s*[-*+]\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+            let itemText = lines[i].replace(/^\s*[-*+]\s+/, "");
+            if (/^\[[ xX]\]\s+/.test(itemText)) {
+              const checked = /^\[[xX]\]/.test(itemText) ? "checked" : "";
+              itemText = itemText.replace(/^\[[ xX]\]\s+/, "");
+              items.push(`<li style="list-style:none;margin-left:-18px;"><input type="checkbox" disabled ${checked} /> ${parseInlineMarkdown(itemText)}</li>`);
+            } else {
+              items.push(`<li>${parseInlineMarkdown(itemText)}</li>`);
+            }
+            i++;
+          }
+          out.push(`<ul>${items.join("")}</ul>`);
+          continue;
+        }
+
+        if (/^\s*\d+\.\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+            const itemText = lines[i].replace(/^\s*\d+\.\s+/, "");
+            items.push(`<li>${parseInlineMarkdown(itemText)}</li>`);
+            i++;
+          }
+          out.push(`<ol>${items.join("")}</ol>`);
+          continue;
+        }
+
+        const paraLines = [];
+        while (
+          i < lines.length &&
+          lines[i].trim() !== "" &&
+          !/^@@CODEBLOCK_\d+@@$/.test(lines[i].trim()) &&
+          !/^#{1,6}\s+/.test(lines[i]) &&
+          !/^(?:---|\*\*\*|___)\s*$/.test(lines[i].trim()) &&
+          !/^>\s?/.test(lines[i].trim()) &&
+          !/^\s*[-*+]\s+/.test(lines[i]) &&
+          !/^\s*\d+\.\s+/.test(lines[i])
+        ) {
+          paraLines.push(parseInlineMarkdown(lines[i]));
+          i++;
+        }
+        out.push(`<p>${paraLines.join("<br />")}</p>`);
+      }
+
+      return out.join("\n");
     }
 
-    function renderAllCells() {
-      const root = document.getElementById("notebookCells");
-      root.innerHTML = "";
-      cells.forEach((cell) => {
-        root.appendChild(createCellDOM(cell));
+    // ======================== GENERAL HELPERS ========================
+
+    function formatBytes(bytes) {
+      const n = Number(bytes) || 0;
+      if (n < 1024) return n + " B";
+      const units = ["KB", "MB", "GB", "TB"];
+      let val = n / 1024;
+      for (let i = 0; i < units.length; i++) {
+        if (val < 1024 || i === units.length - 1) {
+          return val.toFixed(val >= 100 ? 0 : 1) + " " + units[i];
+        }
+        val /= 1024;
+      }
+      return val.toFixed(1) + " TB";
+    }
+
+    function setBusyState(busy, statusText, pillState = "") {
+      isBusy = busy;
+      document.getElementById("btnStop").disabled = !busy;
+      document.getElementById("btnRunAll").disabled = busy;
+      const pill = document.getElementById("kernelPill");
+      const label = document.getElementById("kernelStatusText");
+      const cls = busy ? "busy" : pillState;
+      pill.className = "pill" + (cls ? " " + cls : "");
+      label.textContent = statusText;
+    }
+
+    function setActiveCell(id) {
+      activeCellId = id;
+      document.querySelectorAll(".cell").forEach((el) => {
+        el.classList.toggle("active-cell", el.id === id);
       });
+    }
+
+    function getCellCode(cellObj) {
+      if (cellObj.cm) return cellObj.cm.getValue();
+      if (cellObj.textarea) return cellObj.textarea.value;
+      return cellObj.code || "";
+    }
+
+    function setCellCode(cellObj, newCode) {
+      cellObj.code = newCode;
+      if (cellObj.cm) {
+        const cursor = cellObj.cm.getCursor();
+        cellObj.cm.setValue(newCode);
+        cellObj.cm.setCursor({
+          line: Math.min(cursor.line, cellObj.cm.lineCount() - 1),
+          ch: cursor.ch
+        });
+      } else if (cellObj.textarea) {
+        cellObj.textarea.value = newCode;
+      }
+      saveDraftToLocal();
+    }
+
+    function saveDraftToLocal() {
+      try {
+        const data = cells.map((c) => ({
+          type: c.type || "code",
+          rendered: Boolean(c.rendered),
+          code: getCellCode(c)
+        }));
+        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(data));
+      } catch (_) {}
+    }
+
+    // ======================== MARKDOWN MODE SWITCHING ========================
+
+    function renderMarkdownCell(id, moveNext = false) {
+      const idx = cells.findIndex((c) => c.id === id);
+      if (idx === -1) return;
+      const cell = cells[idx];
+      cell.code = getCellCode(cell);
+      cell.rendered = true;
+      renderAllCells();
+      saveDraftToLocal();
+
+      if (moveNext) {
+        if (idx + 1 < cells.length) {
+          focusCell(cells[idx + 1]);
+        } else {
+          addCell("", "code");
+        }
+      }
+    }
+
+    function editMarkdownCell(id) {
+      const cell = cells.find((c) => c.id === id);
+      if (!cell || cell.type !== "markdown") return;
+      cell.rendered = false;
+      activeCellId = id;
+      renderAllCells();
+      focusCell(cell);
+      saveDraftToLocal();
+    }
+
+    function changeCellType(id, newType) {
+      const cell = cells.find((c) => c.id === id);
+      if (!cell || cell.type === newType) return;
+      cell.code = getCellCode(cell);
+      cell.type = newType;
+      if (newType === "markdown") {
+        cell.lastResponse = null;
+        cell.execCount = null;
+        cell.elapsedMs = null;
+        cell.rendered = false;
+      } else {
+        cell.rendered = false;
+      }
+      activeCellId = id;
+      renderAllCells();
+      focusCell(cell);
+      saveDraftToLocal();
+    }
+
+    // ======================== CLEAR OUTPUT FUNCTIONS ========================
+
+    function clearCellOutput(id) {
+      const cell = cells.find((c) => c.id === id);
+      if (!cell || cell.type === "markdown") return;
+      cell.lastResponse = null;
+      cell.elapsedMs = null;
+      cell.execCount = null;
+      const dom = document.getElementById(id);
+      if (dom) {
+        const execBadge = dom.querySelector(".exec-count");
+        const timeBadge = dom.querySelector(".exec-time");
+        const outputEl = dom.querySelector(".cell-output");
+        if (execBadge) execBadge.textContent = "[ ]";
+        if (timeBadge) timeBadge.textContent = "";
+        if (outputEl) outputEl.innerHTML = "";
+      }
+    }
+
+    function clearAllOutputs() {
+      cells.forEach((c) => clearCellOutput(c.id));
+      if (!isBusy) {
+        setBusyState(false, "ล้างผลลัพธ์บนหน้าจอเรียบร้อย (ตัวแปรยังอยู่ครบ)");
+      }
+    }
+
+    // ======================== SYSTEM METRICS & VARIABLES ========================
+
+    async function pollSystemMetrics() {
+      if (isPollingMetrics) return;
+      isPollingMetrics = true;
+      try {
+        const res = await fetch("/api/system");
+        if (!res.ok) return;
+        const s = await res.json();
+        document.getElementById("cpuMetric").textContent =
+          `CPU: ${s.physical_cores}C/${s.logical_cores}T (${s.cpu_usage_percent.toFixed(1)}%)`;
+        const usedGb = (s.ram_used_bytes / (1024 ** 3)).toFixed(1);
+        const totalGb = (s.ram_total_bytes / (1024 ** 3)).toFixed(1);
+        document.getElementById("ramMetric").textContent = `RAM: ${usedGb} / ${totalGb} GB`;
+
+        const kCpu = Number(s.kernel_cpu_percent || 0);
+        lastKernelMetrics = {
+          cpu: kCpu,
+          ramBytes: s.kernel_ram_bytes || 0,
+          alive: Boolean(s.kernel_alive)
+        };
+        document.getElementById("kernelRamMetric").textContent = s.kernel_alive
+          ? `Kernel: ${formatBytes(s.kernel_ram_bytes)} (${kCpu.toFixed(0)}% CPU)`
+          : "Kernel: Idle";
+
+        const activeStatsEl = document.getElementById("activeRunStats");
+        if (activeStatsEl) {
+          activeStatsEl.textContent = s.kernel_alive
+            ? `Kernel CPU: ${kCpu.toFixed(1)}% · RAM: ${formatBytes(s.kernel_ram_bytes)}`
+            : "กำลังรอ Kernel...";
+        }
+
+        const pickBtn = document.getElementById("btnNativePick");
+        const barBrowseBtn = document.getElementById("btnPathBarBrowse");
+        if (pickBtn && !pickBtn.disabled) {
+          if (s.gui_available === false) {
+            pickBtn.style.display = "none";
+            if (barBrowseBtn) barBrowseBtn.style.display = "none";
+          } else if (s.os === "macos") {
+            pickBtn.textContent = "📂 Browse เลือกไฟล์ (Finder)...";
+          } else {
+            pickBtn.textContent = "📂 Browse เลือกไฟล์...";
+          }
+        }
+      } catch (_) {
+      } finally {
+        isPollingMetrics = false;
+      }
+    }
+
+    function toggleVarSidebar() {
+      document.getElementById("workspaceGrid").classList.toggle("sidebar-hidden");
+      cells.forEach((c) => { if (c.cm) c.cm.refresh(); });
+    }
+
+    function renderVariablesList(vars) {
+      const list = Array.isArray(vars) ? vars : [];
+      document.getElementById("varCountBadge").textContent = String(list.length);
+      const container = document.getElementById("varListContainer");
+      container.innerHTML = "";
+
+      if (list.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "var-empty";
+        empty.innerHTML = "ยังไม่มีตัวแปรในหน่วยความจำ<br/>ลองรัน Cell เพื่อสร้าง DataFrame";
+        container.appendChild(empty);
+        return;
+      }
+
+      list.forEach((v) => {
+        const card = document.createElement("div");
+        card.className = "var-card";
+        const top = document.createElement("div");
+        top.className = "var-card-top";
+
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "var-name";
+        nameSpan.textContent = v.name;
+        nameSpan.title = v.name;
+
+        const actions = document.createElement("div");
+        actions.className = "var-actions";
+
+        const btnView = document.createElement("button");
+        btnView.textContent = "👁 ดู";
+        btnView.onclick = () => inspectVariable(v.name);
+
+        const btnInsert = document.createElement("button");
+        btnInsert.textContent = "➕";
+        btnInsert.title = "แทรกชื่อตัวแปรลง Cell ปัจจุบัน";
+        btnInsert.onclick = () => insertTextIntoActiveCell(v.name);
+
+        const btnDel = document.createElement("button");
+        btnDel.className = "danger";
+        btnDel.textContent = "🗑";
+        btnDel.onclick = () => deleteSingleVariable(v.name);
+
+        actions.append(btnView, btnInsert, btnDel);
+        top.append(nameSpan, actions);
+
+        const meta = document.createElement("div");
+        meta.className = "var-meta";
+        const left = document.createElement("span");
+        left.textContent = `${v.type} · ${v.detail}`;
+        const right = document.createElement("span");
+        right.textContent = v.size_human;
+        meta.append(left, right);
+
+        card.append(top, meta);
+        container.appendChild(card);
+      });
+    }
+
+    async function refreshVariables() {
+      if (isBusy) return;
+      try {
+        const res = await fetch("/api/variables");
+        const data = await res.json();
+        if (data.ok) renderVariablesList(data.variables);
+      } catch (_) {}
+    }
+
+    async function deleteSingleVariable(name) {
+      if (notifyBusyIfNeeded()) return;
+      try {
+        const res = await fetch("/api/variables/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          renderVariablesList(data.variables);
+          pollSystemMetrics();
+        }
+      } catch (_) {}
+    }
+
+    async function clearAllVariables() {
+      if (notifyBusyIfNeeded()) return;
+      if (!confirm("ต้องการล้างตัวแปรทั้งหมดในหน่วยความจำใช่หรือไม่?")) return;
+      try {
+        const res = await fetch("/api/variables/clear", { method: "POST" });
+        const data = await res.json();
+        if (data.ok) {
+          renderVariablesList(data.variables);
+          pollSystemMetrics();
+          setBusyState(false, "ล้างตัวแปรทั้งหมดแล้ว");
+        }
+      } catch (_) {}
+    }
+
+    async function inspectVariable(name) {
+      if (notifyBusyIfNeeded()) return;
+      try {
+        const res = await fetch("/api/variables/inspect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          alert(data.error || "ไม่สามารถดูค่าตัวแปรได้");
+          return;
+        }
+        document.getElementById("inspectModalTitle").textContent = `ตัวแปร: ${name}`;
+        const body = document.getElementById("inspectModalBody");
+        body.innerHTML = "";
+        renderOutputInto(body, { result: data.result });
+        document.getElementById("inspectModal").classList.add("open");
+      } catch (err) {
+        alert("เกิดข้อผิดพลาด: " + err.message);
+      }
+    }
+
+    function closeInspectModal() {
+      document.getElementById("inspectModal").classList.remove("open");
+    }
+
+    function insertTextIntoActiveCell(text) {
+      const target = cells.find((c) => c.id === activeCellId && c.type !== "markdown") ||
+                     cells.find((c) => c.type !== "markdown");
+      if (!target) return;
+      if (target.cm) {
+        target.cm.replaceSelection(text);
+        target.cm.focus();
+      } else if (target.textarea) {
+        target.textarea.value += text;
+        target.textarea.focus();
+      }
+    }
+
+    // ======================== AUTOCOMPLETE & FORMATTER ========================
+
+    function setCellSignatureBanner(cellObj, sigText) {
+      if (!cellObj || !cellObj.sigBanner) return;
+      if (sigText) {
+        cellObj.sigBanner.textContent = "💡 " + sigText;
+        cellObj.sigBanner.classList.add("visible");
+      } else {
+        cellObj.sigBanner.textContent = "";
+        cellObj.sigBanner.classList.remove("visible");
+      }
+    }
+
+    function makeAsyncPythonHint(cellObj) {
+      const hintFn = function(cm, callback) {
+        if (isBusy) {
+          callback(null);
+          return;
+        }
+        const cur = cm.getCursor();
+        const code = cm.getValue();
+
+        fetch("/api/complete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code, line: cur.line, ch: cur.ch })
+        })
+          .then((r) => r.json())
+          .then((data) => {
+            setCellSignatureBanner(cellObj, data.signature || null);
+            if (!data.ok || !Array.isArray(data.items) || data.items.length === 0) {
+              callback(null);
+              return;
+            }
+            const latest = cm.getCursor();
+            if (latest.line !== cur.line || latest.ch < data.from_ch) {
+              callback(null);
+              return;
+            }
+            const list = data.items.map((item) => ({
+              text: item.text,
+              displayText: item.display,
+              meta: item.meta || "",
+              render: function(el, self, curItem) {
+                const nameEl = document.createElement("span");
+                nameEl.textContent = curItem.displayText;
+                const metaEl = document.createElement("span");
+                metaEl.className = "hint-meta";
+                metaEl.textContent = curItem.meta;
+                el.append(nameEl, metaEl);
+              }
+            }));
+
+            callback({
+              list,
+              from: CodeMirror.Pos(cur.line, data.from_ch),
+              to: CodeMirror.Pos(latest.line, latest.ch)
+            });
+          })
+          .catch(() => callback(null));
+      };
+      hintFn.async = true;
+      return hintFn;
+    }
+
+    function openAutocompletePopup(cm, cellObj, completeSingle = false) {
+      if (isBusy || !HAS_CODEMIRROR || !cm.showHint) return;
+      cm.showHint({
+        hint: makeAsyncPythonHint(cellObj),
+        completeSingle,
+        closeCharacters: /[)\]{};:]/
+      });
+    }
+
+    async function formatCellById(cellId) {
+      if (notifyBusyIfNeeded()) return;
+      const cell = cells.find((c) => c.id === cellId);
+      if (!cell || cell.type === "markdown") return;
+      const rawCode = getCellCode(cell);
+      if (!rawCode.trim()) return;
+
+      try {
+        const res = await fetch("/api/format", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: rawCode })
+        });
+        const data = await res.json();
+        if (data.ok && typeof data.formatted === "string") {
+          setCellCode(cell, data.formatted.replace(/\n$/, ""));
+          setBusyState(false, "จัดรูปแบบโค้ดเรียบร้อย (Alt+F)");
+        } else if (data.error) {
+          setBusyState(false, data.error, "error");
+        }
+      } catch (err) {
+        setBusyState(false, "จัดรูปแบบโค้ดไม่สำเร็จ: " + err.message, "error");
+      }
+    }
+
+    function formatActiveCell() {
+      const targetId = activeCellId || (cells[0] && cells[0].id);
+      if (targetId) formatCellById(targetId);
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyF") {
+        e.preventDefault();
+        formatActiveCell();
+      }
+    });
+
+    // ======================== OUTPUT, TABLE, VEGA-LITE & LEAFLET RENDERING ========================
+
+    function isNumericDtype(dtype) {
+      return /^(Int|UInt|Float|Decimal|int|uint|float)/i.test(dtype || "");
+    }
+
+    async function exportDataFrame(varName, format) {
+      if (notifyBusyIfNeeded()) return;
+      setBusyState(true, `กำลังส่งออกไฟล์ .${format}...`);
+      try {
+        const res = await fetch("/api/export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ var_name: varName || "__last_df__", format })
+        });
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          alert(errJson.error || "ส่งออกไฟล์ไม่สำเร็จ");
+          setBusyState(false, "ส่งออกไฟล์ล้มเหลว", "error");
+          return;
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        const cleanName = (!varName || varName === "__last_df__") ? "polars_export" : varName;
+        a.href = url;
+        a.download = `${cleanName}.${format}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        setBusyState(false, `ส่งออก ${cleanName}.${format} สำเร็จ`);
+      } catch (err) {
+        setBusyState(false, "ส่งออกไฟล์ล้มเหลว", "error");
+        alert("ส่งออกไฟล์ล้มเหลว: " + err.message);
+      }
     }
 
     function renderDataFrameTable(result) {
       const container = document.createElement("div");
-
-      const summary = document.createElement("div");
-      summary.className = "df-summary";
+      const bar = document.createElement("div");
+      bar.className = "df-toolbar";
       const [rowsCount, colsCount] = result.shape;
-      let label = `Polars DataFrame — ${rowsCount.toLocaleString()} แถว × ${colsCount.toLocaleString()} คอลัมน์`;
-      if (result.truncated) {
-        label += ` (แสดงตัวอย่าง ${result.preview_limit} แถวแรก)`;
-      }
-      summary.textContent = label;
-      container.appendChild(summary);
+      const engineName = result.engine || "Polars DataFrame";
+      let label = `${engineName} — ${rowsCount.toLocaleString()} แถว × ${colsCount.toLocaleString()} คอลัมน์`;
+      if (result.truncated) label += ` (แสดงตัวอย่าง ${result.preview_limit} แถวแรก)`;
+      const titleSpan = document.createElement("span");
+      titleSpan.textContent = label;
+
+      const exportGroup = document.createElement("div");
+      exportGroup.className = "df-export-btns";
+      const srcVar = result.source_var || "__last_df__";
+      [
+        { fmt: "csv", label: "⬇ CSV (Excel UTF-8)" },
+        { fmt: "xlsx", label: "⬇ Excel (.xlsx)" },
+        { fmt: "parquet", label: "⬇ Parquet" }
+      ].forEach((item) => {
+        const btn = document.createElement("button");
+        btn.textContent = item.label;
+        btn.onclick = () => exportDataFrame(srcVar, item.fmt);
+        exportGroup.appendChild(btn);
+      });
+
+      bar.append(titleSpan, exportGroup);
+      container.appendChild(bar);
 
       const wrap = document.createElement("div");
       wrap.className = "table-wrap";
@@ -503,7 +1538,6 @@
 
       const table = document.createElement("table");
       table.className = "df-table";
-
       const thead = document.createElement("thead");
       const headRow = document.createElement("tr");
 
@@ -513,17 +1547,14 @@
       headRow.appendChild(thIdx);
 
       const numericCols = result.dtypes.map(isNumericDtype);
-
       result.columns.forEach((col, i) => {
         const th = document.createElement("th");
         const nameSpan = document.createElement("span");
         nameSpan.className = "col-name";
         nameSpan.textContent = col;
-
         const dtypeSpan = document.createElement("span");
         dtypeSpan.className = "col-dtype";
         dtypeSpan.textContent = result.dtypes[i] || "";
-
         th.append(nameSpan, dtypeSpan);
         headRow.appendChild(th);
       });
@@ -540,9 +1571,7 @@
 
         row.forEach((val, cIdx) => {
           const td = document.createElement("td");
-          if (numericCols[cIdx]) {
-            td.classList.add("num-cell");
-          }
+          if (numericCols[cIdx]) td.classList.add("num-cell");
           if (val === null || val === undefined) {
             const nullSpan = document.createElement("span");
             nullSpan.className = "null-badge";
@@ -566,7 +1595,6 @@
 
     function renderLazyFrame(result) {
       const container = document.createElement("div");
-
       const warn = document.createElement("div");
       warn.className = "lazy-warning";
       warn.textContent = "⚠️ " + result.warning;
@@ -580,9 +1608,9 @@
       table.className = "df-table";
       const thead = document.createElement("thead");
       const trHead = document.createElement("tr");
-      ["ลำดับ", "ชื่อคอลัมน์ (Schema)", "ชนิดข้อมูล (DataType)"].forEach((title) => {
+      ["ลำดับ", "ชื่อคอลัมน์ (Schema)", "ชนิดข้อมูล (DataType)"].forEach((t) => {
         const th = document.createElement("th");
-        th.textContent = title;
+        th.textContent = t;
         trHead.appendChild(th);
       });
       thead.appendChild(trHead);
@@ -594,15 +1622,12 @@
         const tdIdx = document.createElement("td");
         tdIdx.className = "row-idx";
         tdIdx.textContent = idx;
-
         const tdCol = document.createElement("td");
         tdCol.textContent = col;
-
         const tdType = document.createElement("td");
         tdType.style.fontFamily = "var(--font-mono)";
-        tdType.style.color = "#79c0ff";
+        tdType.style.color = "var(--dtype-color)";
         tdType.textContent = result.dtypes[idx] || "";
-
         tr.append(tdIdx, tdCol, tdType);
         tbody.appendChild(tr);
       });
@@ -612,35 +1637,429 @@
       return container;
     }
 
+    function renderVegaLiteChart(result) {
+      const card = document.createElement("div");
+      card.className = "viz-card";
+
+      const bar = document.createElement("div");
+      bar.className = "viz-toolbar";
+      const title = document.createElement("span");
+      title.textContent = "📈 Interactive Chart (Altair / Vega-Lite Offline)";
+      bar.appendChild(title);
+      card.appendChild(bar);
+
+      const host = document.createElement("div");
+      host.className = "vega-host";
+      card.appendChild(host);
+
+      if (typeof window.vegaEmbed !== "function") {
+        host.innerHTML = `<div class="stream-box stream-error">ไม่พบไลบรารี Vega-Embed กรุณาตรวจสอบ /vendor/vega-embed.js</div>`;
+        return card;
+      }
+
+      const spec = JSON.parse(JSON.stringify(result.spec || {}));
+      const darkDefaults = {
+        background: "#141518",
+        title: { color: "#eceef2", font: "Sarabun, Noto Sans Thai, sans-serif", fontSize: 14 },
+        axis: {
+          labelColor: "#cfd4dc",
+          titleColor: "#e2e4e9",
+          gridColor: "#262932",
+          domainColor: "#484d59",
+          tickColor: "#484d59",
+          labelFont: "Sarabun, Noto Sans Thai, sans-serif",
+          titleFont: "Sarabun, Noto Sans Thai, sans-serif"
+        },
+        legend: {
+          labelColor: "#cfd4dc",
+          titleColor: "#e2e4e9",
+          labelFont: "Sarabun, Noto Sans Thai, sans-serif",
+          titleFont: "Sarabun, Noto Sans Thai, sans-serif"
+        },
+        view: { stroke: "#32363f" }
+      };
+      spec.config = Object.assign({}, darkDefaults, spec.config || {});
+
+      setTimeout(() => {
+        window.vegaEmbed(host, spec, {
+          actions: { export: true, source: false, compiled: false, editor: false },
+          renderer: "canvas"
+        }).catch((err) => {
+          host.innerHTML = `<pre class="stream-box stream-error">แสดงผลกราฟไม่สำเร็จ: ${escapeHtml(err.message || String(err))}</pre>`;
+        });
+      }, 15);
+
+      return card;
+    }
+
+    function buildPopupTableHtml(obj) {
+      if (!obj || typeof obj !== "object") return "";
+      const entries = Object.entries(obj);
+      if (entries.length === 0) return "";
+      const rows = entries
+        .map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${v === null || v === undefined ? "<i>null</i>" : escapeHtml(v)}</td></tr>`)
+        .join("");
+      return `<table class="map-popup-table">${rows}</table>`;
+    }
+
+    async function loadLeafletVendorAssets() {
+      if (vendorCache) return vendorCache;
+      const [cssRes, jsRes, heatRes] = await Promise.all([
+        fetch("/vendor/leaflet.css"),
+        fetch("/vendor/leaflet.js"),
+        fetch("/vendor/leaflet-heat.js")
+      ]);
+      vendorCache = {
+        leafletCss: await cssRes.text(),
+        leafletJs: await jsRes.text(),
+        leafletHeatJs: await heatRes.text()
+      };
+      return vendorCache;
+    }
+
+    async function exportStandaloneMapHtml(mapResult) {
+      try {
+        const assets = await loadLeafletVendorAssets();
+        const safeScript = (s) => s.replace(/<\/script/gi, "<\\/script");
+        const safeData = JSON.stringify(mapResult).replace(/<\/script/gi, "<\\/script");
+        const docTitle = escapeHtml(mapResult.title || "Polars ETL Interactive Map");
+
+        const html = `<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${docTitle}</title>
+  <style>${assets.leafletCss}</style>
+  <style>
+    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #0f131a; font-family: "Sarabun", "Noto Sans Thai", sans-serif; }
+    .leaflet-container { background: #0f131a !important; }
+    .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #1c1e24 !important; color: #e2e4e9 !important; border: 1px solid #3c4250; }
+    .leaflet-control-layers { background: rgba(28, 30, 36, 0.94) !important; color: #e2e4e9 !important; border: 1px solid #3c4250 !important; }
+    .map-popup-table { border-collapse: collapse; font-size: 13px; }
+    .map-popup-table th { text-align: left; color: #9bb4cb; padding: 2px 8px 2px 0; white-space: nowrap; }
+    .map-popup-table td { color: #eceef2; padding: 2px 0; }
+    .map-legend { background: rgba(24,26,32,0.92); color: #e2e4e9; border: 1px solid #3c4250; border-radius: 6px; padding: 8px 10px; font-size: 12px; max-height: 240px; overflow-y: auto; }
+    .map-legend-title { font-weight: 700; margin-bottom: 4px; color: #b5cadb; }
+    .map-legend-item { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .map-legend-swatch { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script>${safeScript(assets.leafletJs)}<\/script>
+  <script>${safeScript(assets.leafletHeatJs)}<\/script>
+  <script>
+    const MAP_DATA = ${safeData};
+    const PALETTE = ${JSON.stringify(MAP_PALETTE)};
+    const TRANSPARENT_TILE = "${TRANSPARENT_TILE}";
+    function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+    function popupHtml(obj){
+      if(!obj) return "";
+      const rows = Object.entries(obj).map(([k,v]) => "<tr><th>"+esc(k)+"</th><td>"+(v===null||v===undefined?"<i>null</i>":esc(v))+"</td></tr>").join("");
+      return rows ? '<table class="map-popup-table">'+rows+'</table>' : "";
+    }
+    const map = L.map("map", { preferCanvas: true });
+    const darkCanvas = L.gridLayer();
+    darkCanvas.createTile = () => { const d = document.createElement("div"); d.style.background = "#0f131a"; return d; };
+    const osmTile = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, errorTileUrl: TRANSPARENT_TILE, attribution: "&copy; OpenStreetMap" });
+    osmTile.addTo(map);
+    const baseMaps = { "OpenStreetMap (Online)": osmTile, "Dark Canvas (Offline)": darkCanvas };
+    const overlays = {};
+    const bounds = L.latLngBounds([]);
+
+    (MAP_DATA.geojson_layers || []).forEach((layer) => {
+      const gl = L.geoJSON(layer.geojson, {
+        style: () => ({ color: layer.color || "#38bdf8", fillColor: layer.fill_color || layer.color || "#38bdf8", fillOpacity: layer.fill_opacity ?? 0.18, weight: layer.weight ?? 2 }),
+        onEachFeature: (f, l) => { const h = popupHtml(f.properties); if(h) l.bindPopup(h); }
+      }).addTo(map);
+      overlays[layer.name + " (" + layer.feature_count + ")"] = gl;
+      try { const gb = gl.getBounds(); if(gb.isValid()) bounds.extend(gb); } catch(_){}
+    });
+
+    const pts = MAP_DATA.points || [];
+    const cfg = MAP_DATA.config || {};
+    if (pts.length > 0) {
+      const colorMap = new Map();
+      let cIdx = 0;
+      const sizeVals = pts.map(p => p.size_val).filter(v => typeof v === "number" && isFinite(v));
+      const minS = sizeVals.length ? Math.min(...sizeVals) : 0;
+      const maxS = sizeVals.length ? Math.max(...sizeVals) : 0;
+      const grp = L.layerGroup();
+      const heatPts = [];
+
+      pts.forEach((p) => {
+        let col = "#38bdf8";
+        if (cfg.color_col) {
+          const key = p.color_val ?? "null";
+          if (!colorMap.has(key)) { colorMap.set(key, PALETTE[cIdx % PALETTE.length]); cIdx++; }
+          col = colorMap.get(key);
+        }
+        let rad = 6;
+        if (cfg.size_col && typeof p.size_val === "number" && isFinite(p.size_val)) {
+          rad = maxS > minS ? 5 + ((p.size_val - minS) / (maxS - minS)) * 13 : 8;
+        }
+        const m = L.circleMarker([p.lat, p.lon], { radius: rad, color: "#0b1220", weight: 1, fillColor: col, fillOpacity: 0.85 });
+        const h = popupHtml(p.popup);
+        if (h) m.bindPopup(h);
+        m.addTo(grp);
+        bounds.extend([p.lat, p.lon]);
+        const hw = (cfg.size_col && typeof p.size_val === "number" && maxS > 0) ? Math.max(0.2, p.size_val / maxS) : 0.7;
+        heatPts.push([p.lat, p.lon, hw]);
+      });
+
+      grp.addTo(map);
+      overlays["จุดพิกัด (" + pts.length.toLocaleString() + ")"] = grp;
+
+      if (cfg.heatmap && typeof L.heatLayer === "function") {
+        const hl = L.heatLayer(heatPts, { radius: 22, blur: 16, maxZoom: 15 }).addTo(map);
+        overlays["Heatmap ความหนาแน่น"] = hl;
+      }
+
+      if (cfg.color_col && colorMap.size > 0) {
+        const legend = L.control({ position: "bottomright" });
+        legend.onAdd = () => {
+          const div = L.DomUtil.create("div", "map-legend");
+          let h = '<div class="map-legend-title">' + esc(cfg.color_col) + '</div>';
+          colorMap.forEach((hex, k) => { h += '<div class="map-legend-item"><span class="map-legend-swatch" style="background:'+hex+'"></span><span>'+esc(k)+'</span></div>'; });
+          div.innerHTML = h;
+          return div;
+        };
+        legend.addTo(map);
+      }
+    }
+
+    L.control.layers(baseMaps, overlays, { collapsed: false }).addTo(map);
+    if (bounds.isValid()) map.fitBounds(bounds, { padding: [24, 24], maxZoom: 15 });
+    else map.setView([13.75, 100.5], 6);
+  <\/script>
+</body>
+</html>`;
+
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        downloadTextFile(`map-export-${stamp}.html`, html, "text/html;charset=utf-8");
+      } catch (err) {
+        alert("ส่งออกแผนที่ .html ไม่สำเร็จ: " + err.message);
+      }
+    }
+
+    function renderLeafletMap(result) {
+      const card = document.createElement("div");
+      card.className = "viz-card";
+
+      const pts = Array.isArray(result.points) ? result.points : [];
+      const geoLayers = Array.isArray(result.geojson_layers) ? result.geojson_layers : [];
+      const cfg = result.config || {};
+
+      const bar = document.createElement("div");
+      bar.className = "viz-toolbar";
+
+      const titleSpan = document.createElement("span");
+      const titlePrefix = result.title ? `🗺 ${result.title} — ` : "🗺 แผนที่พิกัดภูมิศาสตร์ — ";
+      titleSpan.textContent = `${titlePrefix}${pts.length.toLocaleString()} จุดพิกัด · ${geoLayers.length} ชั้นข้อมูลพื้นที่`;
+
+      const btnExport = document.createElement("button");
+      btnExport.className = "primary";
+      btnExport.textContent = "⬇ Export Map (.html)";
+      btnExport.onclick = () => exportStandaloneMapHtml(result);
+
+      bar.append(titleSpan, btnExport);
+      card.appendChild(bar);
+
+      const mapDiv = document.createElement("div");
+      mapDiv.className = "map-host";
+      card.appendChild(mapDiv);
+
+      if (typeof window.L === "undefined") {
+        mapDiv.innerHTML = `<div class="stream-box stream-error" style="margin:12px;">ไม่พบไลบรารี Leaflet กรุณาตรวจสอบ /vendor/leaflet.js</div>`;
+        return card;
+      }
+
+      setTimeout(() => {
+        if (!document.body.contains(mapDiv)) return;
+        const map = L.map(mapDiv, { preferCanvas: true });
+
+        const darkCanvas = L.gridLayer();
+        darkCanvas.createTile = () => {
+          const d = document.createElement("div");
+          d.style.background = "#0f131a";
+          return d;
+        };
+
+        const osmTile = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          maxZoom: 19,
+          errorTileUrl: TRANSPARENT_TILE,
+          attribution: "&copy; OpenStreetMap"
+        });
+        osmTile.addTo(map);
+
+        const baseMaps = {
+          "OpenStreetMap (Online)": osmTile,
+          "Dark Canvas (Offline)": darkCanvas
+        };
+        const overlays = {};
+        const bounds = L.latLngBounds([]);
+
+        geoLayers.forEach((layer) => {
+          const gl = L.geoJSON(layer.geojson, {
+            style: () => ({
+              color: layer.color || "#38bdf8",
+              fillColor: layer.fill_color || layer.color || "#38bdf8",
+              fillOpacity: layer.fill_opacity ?? 0.18,
+              weight: layer.weight ?? 2
+            }),
+            onEachFeature: (feature, leafletLayer) => {
+              const html = buildPopupTableHtml(feature.properties);
+              if (html) leafletLayer.bindPopup(html);
+            }
+          }).addTo(map);
+          overlays[`${layer.name} (${layer.feature_count})`] = gl;
+          try {
+            const gb = gl.getBounds();
+            if (gb.isValid()) bounds.extend(gb);
+          } catch (_) {}
+        });
+
+        const layerControl = L.control.layers(baseMaps, overlays, { collapsed: false }).addTo(map);
+
+        if (pts.length > 0) {
+          const colorMap = new Map();
+          let colorIdx = 0;
+          const sizeVals = pts
+            .map((p) => p.size_val)
+            .filter((v) => typeof v === "number" && isFinite(v));
+          const minSize = sizeVals.length ? Math.min(...sizeVals) : 0;
+          const maxSize = sizeVals.length ? Math.max(...sizeVals) : 0;
+
+          const markerGroup = L.layerGroup().addTo(map);
+          layerControl.addOverlay(markerGroup, `จุดพิกัด (${pts.length.toLocaleString()})`);
+          const heatPts = [];
+
+          const BATCH_SIZE = 400;
+          let ptOffset = 0;
+
+          function drawPointBatch() {
+            if (!document.body.contains(mapDiv)) return;
+            const end = Math.min(ptOffset + BATCH_SIZE, pts.length);
+            for (let i = ptOffset; i < end; i++) {
+              const p = pts[i];
+              let fillColor = "#38bdf8";
+              if (cfg.color_col) {
+                const key = p.color_val ?? "null";
+                if (!colorMap.has(key)) {
+                  colorMap.set(key, MAP_PALETTE[colorIdx % MAP_PALETTE.length]);
+                  colorIdx++;
+                }
+                fillColor = colorMap.get(key);
+              }
+
+              let radius = 6;
+              if (cfg.size_col && typeof p.size_val === "number" && isFinite(p.size_val)) {
+                radius = maxSize > minSize
+                  ? 5 + ((p.size_val - minSize) / (maxSize - minSize)) * 13
+                  : 8;
+              }
+
+              const marker = L.circleMarker([p.lat, p.lon], {
+                radius,
+                color: "#0b1220",
+                weight: 1,
+                fillColor,
+                fillOpacity: 0.85
+              });
+              const popupHtml = buildPopupTableHtml(p.popup);
+              if (popupHtml) marker.bindPopup(popupHtml);
+              marker.addTo(markerGroup);
+              bounds.extend([p.lat, p.lon]);
+
+              const weight = (cfg.size_col && typeof p.size_val === "number" && maxSize > 0)
+                ? Math.max(0.2, p.size_val / maxSize)
+                : 0.7;
+              heatPts.push([p.lat, p.lon, weight]);
+            }
+
+            ptOffset = end;
+            if (ptOffset < pts.length) {
+              titleSpan.textContent = `${titlePrefix}กำลังวาดพิกัด ${ptOffset.toLocaleString()} / ${pts.length.toLocaleString()} จุด...`;
+              requestAnimationFrame(drawPointBatch);
+            } else {
+              titleSpan.textContent = `${titlePrefix}${pts.length.toLocaleString()} จุดพิกัด · ${geoLayers.length} ชั้นข้อมูลพื้นที่`;
+
+              if (cfg.heatmap && typeof L.heatLayer === "function") {
+                const heatLayer = L.heatLayer(heatPts, {
+                  radius: 22,
+                  blur: 16,
+                  maxZoom: 15
+                }).addTo(map);
+                layerControl.addOverlay(heatLayer, "Heatmap ความหนาแน่น");
+              }
+
+              if (cfg.color_col && colorMap.size > 0) {
+                const legend = L.control({ position: "bottomright" });
+                legend.onAdd = () => {
+                  const div = L.DomUtil.create("div", "map-legend");
+                  let html = `<div class="map-legend-title">${escapeHtml(cfg.color_col)}</div>`;
+                  colorMap.forEach((hex, label) => {
+                    html += `<div class="map-legend-item"><span class="map-legend-swatch" style="background:${hex}"></span><span>${escapeHtml(label)}</span></div>`;
+                  });
+                  div.innerHTML = html;
+                  return div;
+                };
+                legend.addTo(map);
+              }
+
+              if (bounds.isValid()) {
+                map.fitBounds(bounds, { padding: [24, 24], maxZoom: 15 });
+              } else {
+                map.setView([13.75, 100.5], 6);
+              }
+            }
+          }
+
+          drawPointBatch();
+        } else {
+          if (bounds.isValid()) {
+            map.fitBounds(bounds, { padding: [24, 24], maxZoom: 15 });
+          } else {
+            map.setView([13.75, 100.5], 6);
+          }
+        }
+
+        setTimeout(() => map.invalidateSize(), 120);
+      }, 25);
+
+      return card;
+    }
+
     function renderOutputInto(outputEl, data) {
       outputEl.innerHTML = "";
-
       if (data.stdout) {
         const pre = document.createElement("pre");
         pre.className = "stream-box";
         pre.textContent = data.stdout;
         outputEl.appendChild(pre);
       }
-
       if (data.stderr) {
         const pre = document.createElement("pre");
         pre.className = "stream-box stream-stderr";
         pre.textContent = data.stderr;
         outputEl.appendChild(pre);
       }
-
       if (data.error) {
         const pre = document.createElement("pre");
         pre.className = "stream-box stream-error";
         pre.textContent = data.error;
         outputEl.appendChild(pre);
       }
-
       if (data.result) {
         if (data.result.kind === "dataframe") {
           outputEl.appendChild(renderDataFrameTable(data.result));
         } else if (data.result.kind === "lazyframe") {
           outputEl.appendChild(renderLazyFrame(data.result));
+        } else if (data.result.kind === "vegalite") {
+          outputEl.appendChild(renderVegaLiteChart(data.result));
+        } else if (data.result.kind === "map") {
+          outputEl.appendChild(renderLeafletMap(data.result));
         } else if (data.result.kind === "text") {
           const pre = document.createElement("pre");
           pre.className = "stream-box";
@@ -650,76 +2069,418 @@
       }
     }
 
-    function addCell(initialCode = "") {
-      const cell = { id: genId(), code: initialCode, execCount: null, elapsedMs: null, lastResponse: null };
-      cells.push(cell);
+    // ======================== CELL MOUNTING (CODE & MARKDOWN) ========================
+
+    function mountCellDOM(cellObj) {
+      const isMd = cellObj.type === "markdown";
+      const isMdRendered = isMd && cellObj.rendered;
+
+      const wrapper = document.createElement("div");
+      wrapper.className =
+        "cell" +
+        (cellObj.id === activeCellId ? " active-cell" : "") +
+        (isMdRendered ? " md-rendered-cell" : "") +
+        (cellObj.id === runningCellId ? " running-cell" : "");
+      wrapper.id = cellObj.id;
+      wrapper.addEventListener("mousedown", () => setActiveCell(cellObj.id));
+
+      const header = document.createElement("div");
+      header.className = "cell-header";
+
+      const meta = document.createElement("div");
+      meta.className = "cell-meta";
+
+      if (isMd) {
+        const badge = document.createElement("span");
+        badge.className = "md-badge";
+        badge.textContent = "MD";
+        meta.appendChild(badge);
+      } else {
+        const execBadge = document.createElement("span");
+        execBadge.className = "exec-count";
+        execBadge.textContent = cellObj.execCount ? `[${cellObj.execCount}]` : "[ ]";
+        meta.appendChild(execBadge);
+      }
+
+      const typeSelect = document.createElement("select");
+      typeSelect.className = "cell-type-select";
+      typeSelect.innerHTML = `
+        <option value="code" ${!isMd ? "selected" : ""}>Python</option>
+        <option value="markdown" ${isMd ? "selected" : ""}>Markdown</option>
+      `;
+      typeSelect.onchange = (e) => changeCellType(cellObj.id, e.target.value);
+      meta.appendChild(typeSelect);
+
+      if (!isMd) {
+        const timingSpan = document.createElement("span");
+        timingSpan.className = "exec-time";
+        timingSpan.textContent = cellObj.elapsedMs != null ? `${cellObj.elapsedMs} ms` : "";
+        meta.appendChild(timingSpan);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "cell-actions";
+
+      if (isMd) {
+        if (isMdRendered) {
+          const btnEdit = document.createElement("button");
+          btnEdit.textContent = "✏️ แก้ไข";
+          btnEdit.title = "หรือดับเบิลคลิกที่ข้อความเพื่อแก้ไข";
+          btnEdit.onclick = () => editMarkdownCell(cellObj.id);
+          actions.appendChild(btnEdit);
+        } else {
+          const btnRender = document.createElement("button");
+          btnRender.className = "primary";
+          btnRender.textContent = "✓ Render";
+          btnRender.title = "แปลงเป็นเอกสาร Markdown (Shift + Enter)";
+          btnRender.onclick = () => renderMarkdownCell(cellObj.id, false);
+          actions.appendChild(btnRender);
+        }
+      } else {
+        const btnRun = document.createElement("button");
+        btnRun.className = "primary";
+        btnRun.dataset.role = "run-btn";
+        btnRun.textContent = "▶ Run";
+        btnRun.onclick = () => runCell(cellObj.id, false);
+
+        const btnFmt = document.createElement("button");
+        btnFmt.textContent = "✨ Format";
+        btnFmt.onclick = () => formatCellById(cellObj.id);
+
+        const btnClearOut = document.createElement("button");
+        btnClearOut.textContent = "🧹 ล้างผลลัพธ์";
+        btnClearOut.onclick = () => clearCellOutput(cellObj.id);
+
+        actions.append(btnRun, btnFmt, btnClearOut);
+      }
+
+      const btnUp = document.createElement("button");
+      btnUp.textContent = "↑";
+      btnUp.onclick = () => moveCell(cellObj.id, -1);
+
+      const btnDown = document.createElement("button");
+      btnDown.textContent = "↓";
+      btnDown.onclick = () => moveCell(cellObj.id, 1);
+
+      const btnAddCode = document.createElement("button");
+      btnAddCode.textContent = "+ Code";
+      btnAddCode.title = "แทรก Code Cell ด้านล่าง";
+      btnAddCode.onclick = () => addCellAfter(cellObj.id, "", "code");
+
+      const btnAddMd = document.createElement("button");
+      btnAddMd.textContent = "+ MD";
+      btnAddMd.title = "แทรก Markdown Cell ด้านล่าง";
+      btnAddMd.onclick = () => addCellAfter(cellObj.id, "", "markdown");
+
+      const btnDel = document.createElement("button");
+      btnDel.className = "danger";
+      btnDel.textContent = "ลบ";
+      btnDel.onclick = () => deleteCell(cellObj.id);
+
+      actions.append(btnUp, btnDown, btnAddCode, btnAddMd, btnDel);
+      header.append(meta, actions);
+      wrapper.appendChild(header);
+
+      const progressTrack = document.createElement("div");
+      progressTrack.className = "cell-progress-track";
+      progressTrack.innerHTML = `<div class="cell-progress-bar"></div>`;
+      wrapper.appendChild(progressTrack);
+
+      if (isMdRendered) {
+        const previewDiv = document.createElement("div");
+        previewDiv.className = "markdown-preview";
+        previewDiv.title = "ดับเบิลคลิกเพื่อแก้ไข Markdown";
+        previewDiv.innerHTML = renderMarkdownToHtml(cellObj.code);
+        previewDiv.addEventListener("dblclick", () => editMarkdownCell(cellObj.id));
+        wrapper.appendChild(previewDiv);
+        document.getElementById("notebookCells").appendChild(wrapper);
+        return;
+      }
+
+      const sigBanner = document.createElement("div");
+      sigBanner.className = "sig-banner";
+      cellObj.sigBanner = sigBanner;
+
+      const editorHost = document.createElement("div");
+      const textarea = document.createElement("textarea");
+      textarea.className = "fallback-editor";
+      textarea.placeholder = isMd
+        ? "# พิมพ์หัวข้อหรือคำอธิบาย Markdown ที่นี่ (กด Shift + Enter เพื่อแสดงผล)..."
+        : "# พิมพ์โค้ด Python + Polars ที่นี่ (กด Shift + Enter เพื่อรัน)...";
+      textarea.value = cellObj.code || "";
+      editorHost.appendChild(textarea);
+
+      const output = document.createElement("div");
+      output.className = "cell-output";
+      if (!isMd && cellObj.lastResponse) renderOutputInto(output, cellObj.lastResponse);
+
+      wrapper.append(sigBanner, editorHost);
+      if (!isMd) wrapper.appendChild(output);
+      document.getElementById("notebookCells").appendChild(wrapper);
+
+      if (HAS_CODEMIRROR) {
+        const cm = CodeMirror.fromTextArea(textarea, {
+          mode: isMd ? null : { name: "python", version: 3, singleLineStringErrors: false },
+          theme: "dracula",
+          lineNumbers: !isMd,
+          lineWrapping: isMd,
+          indentUnit: 4,
+          tabSize: 4,
+          indentWithTabs: false,
+          matchBrackets: !isMd,
+          autoCloseBrackets: true,
+          viewportMargin: Infinity,
+          extraKeys: isMd
+            ? {
+                "Shift-Enter": () => renderMarkdownCell(cellObj.id, true),
+                "Ctrl-Enter": () => renderMarkdownCell(cellObj.id, false),
+                "Cmd-Enter": () => renderMarkdownCell(cellObj.id, false),
+                "Esc": () => renderMarkdownCell(cellObj.id, false)
+              }
+            : {
+                "Shift-Enter": () => runCell(cellObj.id, true),
+                "Ctrl-Enter": () => runCell(cellObj.id, false),
+                "Cmd-Enter": () => runCell(cellObj.id, false),
+                "Alt-F": () => formatCellById(cellObj.id),
+                "Ctrl-Space": (ed) => openAutocompletePopup(ed, cellObj, true),
+                "Ctrl-/": "toggleComment",
+                "Cmd-/": "toggleComment",
+                "Tab": (ed) => {
+                  if (ed.somethingSelected()) {
+                    ed.indentSelection("add");
+                    return;
+                  }
+                  const cur = ed.getCursor();
+                  const lineBefore = ed.getLine(cur.line).slice(0, cur.ch);
+                  if (/[A-Za-z0-9_."'(\u0e00-\u0e7f]$/.test(lineBefore)) {
+                    openAutocompletePopup(ed, cellObj, true);
+                  } else {
+                    ed.replaceSelection("    ", "end");
+                  }
+                }
+              }
+        });
+
+        cm.on("focus", () => setActiveCell(cellObj.id));
+        cm.on("blur", () => {
+          setTimeout(() => setCellSignatureBanner(cellObj, null), 200);
+        });
+        cm.on("change", () => {
+          cellObj.code = cm.getValue();
+          saveDraftToLocal();
+        });
+
+        if (!isMd) {
+          cm.on("inputRead", (ed, change) => {
+            if (change.origin !== "+input") return;
+            const typedChar = (change.text && change.text[0]) || "";
+            const cur = ed.getCursor();
+            const linePrefix = ed.getLine(cur.line).slice(0, cur.ch);
+
+            const isTriggerSymbol =
+              typedChar === "." ||
+              typedChar === '"' ||
+              typedChar === "'" ||
+              typedChar === "(" ||
+              typedChar === ",";
+
+            if (ed.state.completionActive && !isTriggerSymbol) return;
+
+            clearTimeout(autoHintTimer);
+            const isTypingIdentifier =
+              /\.[A-Za-z_]\w*$/.test(linePrefix) ||
+              /[A-Za-z_\u0e00-\u0e7f][\w\u0e00-\u0e7f]+$/.test(linePrefix);
+
+            if (isTriggerSymbol) {
+              autoHintTimer = setTimeout(() => openAutocompletePopup(ed, cellObj, false), 45);
+            } else if (isTypingIdentifier) {
+              autoHintTimer = setTimeout(() => openAutocompletePopup(ed, cellObj, false), 90);
+            }
+          });
+        }
+
+        cellObj.cm = cm;
+        setTimeout(() => cm.refresh(), 10);
+      } else {
+        cellObj.textarea = textarea;
+        textarea.addEventListener("focus", () => setActiveCell(cellObj.id));
+        textarea.addEventListener("input", () => {
+          cellObj.code = textarea.value;
+          saveDraftToLocal();
+        });
+        textarea.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && e.shiftKey) {
+            e.preventDefault();
+            if (isMd) renderMarkdownCell(cellObj.id, true);
+            else runCell(cellObj.id, true);
+          }
+        });
+      }
+    }
+
+    function renderAllCells() {
+      cells.forEach((c) => {
+        c.code = getCellCode(c);
+        c.cm = null;
+        c.textarea = null;
+        c.sigBanner = null;
+      });
       const root = document.getElementById("notebookCells");
-      const dom = createCellDOM(cell);
-      root.appendChild(dom);
-      dom.querySelector("textarea").focus();
+      root.innerHTML = "";
+      cells.forEach((cell) => mountCellDOM(cell));
+      if (!activeCellId && cells.length > 0) setActiveCell(cells[0].id);
+    }
+
+    function focusCell(cellObj) {
+      if (!cellObj) return;
+      setActiveCell(cellObj.id);
+      if (cellObj.cm) cellObj.cm.focus();
+      else if (cellObj.textarea) cellObj.textarea.focus();
+    }
+
+    function addCell(initialCode = "", cellType = "code") {
+      const cell = {
+        id: genId(),
+        type: cellType,
+        rendered: false,
+        code: initialCode,
+        execCount: null,
+        elapsedMs: null,
+        lastResponse: null
+      };
+      cells.push(cell);
+      mountCellDOM(cell);
+      focusCell(cell);
+      saveDraftToLocal();
       return cell;
     }
 
-    function addCellAfter(targetId) {
+    function addCellAfter(targetId, initialCode = "", cellType = "code") {
+      cells.forEach((c) => { c.code = getCellCode(c); });
       const idx = cells.findIndex((c) => c.id === targetId);
-      const cell = { id: genId(), code: "", execCount: null, elapsedMs: null, lastResponse: null };
-      if (idx === -1) {
-        cells.push(cell);
-      } else {
-        cells.splice(idx + 1, 0, cell);
-      }
+      const cell = {
+        id: genId(),
+        type: cellType,
+        rendered: false,
+        code: initialCode,
+        execCount: null,
+        elapsedMs: null,
+        lastResponse: null
+      };
+      if (idx === -1) cells.push(cell);
+      else cells.splice(idx + 1, 0, cell);
       renderAllCells();
-      const dom = document.getElementById(cell.id);
-      if (dom) dom.querySelector("textarea").focus();
+      focusCell(cell);
+      saveDraftToLocal();
       return cell;
     }
 
     function deleteCell(id) {
+      if (runningCellId === id) {
+        showToast("⏳ ไม่สามารถลบ Cell ที่กำลังรันอยู่ได้ กรุณากด ⏹ Stop ก่อนครับ");
+        return;
+      }
+      cells.forEach((c) => { c.code = getCellCode(c); });
       if (cells.length <= 1) {
+        cells[0].type = "code";
+        cells[0].rendered = false;
         cells[0].code = "";
         cells[0].execCount = null;
         cells[0].elapsedMs = null;
         cells[0].lastResponse = null;
         renderAllCells();
+        saveDraftToLocal();
         return;
       }
       cells = cells.filter((c) => c.id !== id);
+      if (activeCellId === id) activeCellId = cells[0].id;
       renderAllCells();
+      saveDraftToLocal();
     }
 
     function moveCell(id, delta) {
+      if (notifyBusyIfNeeded()) return;
+      cells.forEach((c) => { c.code = getCellCode(c); });
       const idx = cells.findIndex((c) => c.id === id);
       const nextIdx = idx + delta;
       if (idx < 0 || nextIdx < 0 || nextIdx >= cells.length) return;
       const [moved] = cells.splice(idx, 1);
       cells.splice(nextIdx, 0, moved);
       renderAllCells();
-      const dom = document.getElementById(id);
-      if (dom) dom.querySelector("textarea").focus();
+      focusCell(moved);
+      saveDraftToLocal();
     }
 
     async function runCell(id, moveNext = false) {
-      if (isBusy) return false;
+      if (notifyBusyIfNeeded()) return false;
       const idx = cells.findIndex((c) => c.id === id);
       if (idx === -1) return false;
 
       const cell = cells[idx];
+      if (cell.type === "markdown") {
+        renderMarkdownCell(id, moveNext);
+        return true;
+      }
+
+      const code = getCellCode(cell);
+      cell.code = code;
+
       const dom = document.getElementById(id);
       const execBadge = dom.querySelector(".exec-count");
       const timeBadge = dom.querySelector(".exec-time");
       const outputEl = dom.querySelector(".cell-output");
+      const runBtn = dom.querySelector('button[data-role="run-btn"]');
 
-      isBusy = true;
+      runningCellId = id;
+      runStartedAt = performance.now();
+      dom.classList.add("running-cell");
+      if (runBtn) {
+        runBtn.disabled = true;
+        runBtn.textContent = "⏳ กำลังรัน...";
+      }
       execBadge.textContent = "[*]";
-      timeBadge.textContent = "กำลังรัน...";
-      setStatus("busy", "กำลังประมวลผล...");
+      timeBadge.textContent = "กำลังรัน 0.0s";
+      setBusyState(true, "กำลังประมวลผล... (0.0s)");
+
+      const prevHtml = outputEl.innerHTML;
+      outputEl.innerHTML = "";
+      const banner = document.createElement("div");
+      banner.className = "running-banner";
+      banner.innerHTML = `
+        <div class="running-banner-left">
+          <span class="spinner"></span>
+          <span>กำลังประมวลผลโค้ด Python...</span>
+          <span id="activeRunTimer" class="running-timer">0.0s</span>
+          <span id="activeRunStats" class="running-stats">Kernel CPU: ${lastKernelMetrics.cpu.toFixed(1)}% · RAM: ${formatBytes(lastKernelMetrics.ramBytes)}</span>
+        </div>
+        <button class="warn" onclick="interruptKernel()">⏹ หยุดรัน (Stop)</button>
+      `;
+      outputEl.appendChild(banner);
+      if (prevHtml) {
+        const oldWrap = document.createElement("div");
+        oldWrap.className = "old-output-dimmed";
+        oldWrap.innerHTML = prevHtml;
+        outputEl.appendChild(oldWrap);
+      }
+
+      clearInterval(runTimerInterval);
+      runTimerInterval = setInterval(() => {
+        const elapsedText = formatElapsedSec(performance.now() - runStartedAt);
+        timeBadge.textContent = `กำลังรัน ${elapsedText}`;
+        const timerEl = document.getElementById("activeRunTimer");
+        if (timerEl) timerEl.textContent = elapsedText;
+        document.getElementById("kernelStatusText").textContent = `กำลังประมวลผล... (${elapsedText})`;
+      }, 100);
+
+      // ปล่อยให้เบราว์เซอร์ Paint Spinner บนหน้าจอก่อนเริ่มส่งคำขอ
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
       let succeeded = false;
       try {
         const res = await fetch("/api/run", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code: cell.code })
+          body: JSON.stringify({ code })
         });
         const data = await res.json();
 
@@ -731,106 +2492,472 @@
         timeBadge.textContent = data.elapsed_ms != null ? `${data.elapsed_ms} ms` : "";
         renderOutputInto(outputEl, data);
 
+        if (Array.isArray(data.variables)) renderVariablesList(data.variables);
+
         succeeded = Boolean(data.ok);
-        setStatus(succeeded ? "" : "error", succeeded ? "พร้อมทำงาน" : "พบข้อผิดพลาดใน Cell");
+        setBusyState(false, succeeded ? "พร้อมทำงาน" : "พบข้อผิดพลาดใน Cell", succeeded ? "" : "error");
+        pollSystemMetrics();
       } catch (err) {
         execBadge.textContent = "[!]";
         timeBadge.textContent = "";
         const errData = { error: "เชื่อมต่อ Backend ไม่สำเร็จ: " + err.message };
         cell.lastResponse = errData;
         renderOutputInto(outputEl, errData);
-        setStatus("error", "การเชื่อมต่อขัดข้อง");
+        setBusyState(false, "การเชื่อมต่อขัดข้อง", "error");
       } finally {
-        isBusy = false;
+        clearInterval(runTimerInterval);
+        runTimerInterval = null;
+        runningCellId = null;
+        dom.classList.remove("running-cell");
+        if (runBtn) {
+          runBtn.disabled = false;
+          runBtn.textContent = "▶ Run";
+        }
       }
 
       if (moveNext) {
-        if (idx + 1 < cells.length) {
-          const nextDom = document.getElementById(cells[idx + 1].id);
-          if (nextDom) nextDom.querySelector("textarea").focus();
-        } else {
-          addCell();
-        }
+        if (idx + 1 < cells.length) focusCell(cells[idx + 1]);
+        else addCell("", "code");
       }
       return succeeded;
     }
 
     async function runAllCells() {
-      if (isBusy) return;
+      if (notifyBusyIfNeeded()) return;
       for (const cell of [...cells]) {
+        if (cell.type === "markdown") {
+          if (!cell.rendered) renderMarkdownCell(cell.id, false);
+          continue;
+        }
         const ok = await runCell(cell.id, false);
         if (!ok) break;
       }
     }
 
+    async function interruptKernel() {
+      if (!isBusy) return;
+      document.getElementById("btnStop").disabled = true;
+      document.getElementById("kernelStatusText").textContent = "กำลังสั่งหยุด Kernel...";
+      showToast("⏹ กำลังส่งคำสั่งหยุดไปยัง Python Kernel...");
+      try { await fetch("/api/interrupt", { method: "POST" }); } catch (_) {}
+    }
+
     async function resetKernel() {
-      if (isBusy) return;
-      isBusy = true;
-      setStatus("busy", "กำลังรีเซ็ต Kernel...");
+      if (isBusy) await interruptKernel();
+      setBusyState(true, "กำลังรีเซ็ต Kernel...");
       try {
         const res = await fetch("/api/reset", { method: "POST" });
         const data = await res.json();
         if (data.ok) {
           cells.forEach((c) => {
+            c.code = getCellCode(c);
             c.execCount = null;
             c.elapsedMs = null;
             c.lastResponse = null;
           });
           renderAllCells();
-          setStatus("", `รีเซ็ต Kernel สำเร็จ (Polars ${data.polars_version || ""})`);
+          renderVariablesList([]);
+          pollSystemMetrics();
+          setBusyState(false, `รีเซ็ต Kernel สำเร็จ (Polars ${data.polars_version || ""})`);
         } else {
-          setStatus("error", data.error || "รีเซ็ต Kernel ล้มเหลว");
+          setBusyState(false, data.error || "รีเซ็ต Kernel ล้มเหลว", "error");
         }
       } catch (err) {
-        setStatus("error", "รีเซ็ต Kernel ล้มเหลว: " + err.message);
-      } finally {
-        isBusy = false;
+        setBusyState(false, "รีเซ็ต Kernel ล้มเหลว: " + err.message, "error");
       }
     }
 
-    function saveNotebook() {
-      const payload = {
-        format: "polars-etl-notebook-v1",
-        saved_at: new Date().toISOString(),
-        cells: cells.map((c) => ({ code: c.code }))
-      };
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+    // ======================== DATA LOADER MODAL ========================
+
+    function openLoaderModal() {
+      document.getElementById("loaderModal").classList.add("open");
+      browseDir(document.getElementById("fsCurrentPath").value || "");
+    }
+
+    function closeLoaderModal() {
+      document.getElementById("loaderModal").classList.remove("open");
+    }
+
+    async function pickNativeFile() {
+      const btn = document.getElementById("btnNativePick");
+      const barBtn = document.getElementById("btnPathBarBrowse");
+      const origText = btn.textContent;
+      btn.disabled = true;
+      if (barBtn) barBtn.disabled = true;
+      btn.textContent = "⏳ กำลังเปิดหน้าต่าง Browse...";
+
+      try {
+        const initDir = document.getElementById("fsCurrentPath").value.trim();
+        const res = await fetch("/api/pick-file", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ initial_dir: initDir || null })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          alert(data.error || "เปิดหน้าต่าง Browse ไฟล์ไม่สำเร็จ");
+          return;
+        }
+        if (!data.cancelled && data.path) {
+          await selectDataFile(data.path, data.name || "data.csv");
+          if (data.parent_dir) await browseDir(data.parent_dir);
+        }
+      } catch (err) {
+        alert("เกิดข้อผิดพลาดในการเปิดหน้าต่าง Browse: " + err.message);
+      } finally {
+        btn.disabled = false;
+        if (barBtn) barBtn.disabled = false;
+        btn.textContent = origText;
+      }
+    }
+
+    async function browseDir(pathStr = "") {
+      try {
+        const q = pathStr ? `?path=${encodeURIComponent(pathStr)}` : "";
+        const res = await fetch(`/api/fs${q}`);
+        const data = await res.json();
+
+        const scWrap = document.getElementById("fsShortcuts");
+        scWrap.innerHTML = "";
+        (data.shortcuts || []).forEach((sc) => {
+          const btn = document.createElement("button");
+          btn.textContent = sc.label;
+          btn.onclick = () => browseDir(sc.path);
+          scWrap.appendChild(btn);
+        });
+
+        if (!data.ok) {
+          alert(data.error || "เปิดโฟลเดอร์ไม่สำเร็จ");
+          return;
+        }
+
+        document.getElementById("fsCurrentPath").value = data.current_path || "";
+        currentBrowseParent = data.parent_path || null;
+
+        if (data.selected_file && data.selected_file.path) {
+          await selectDataFile(data.selected_file.path, data.selected_file.name);
+        }
+
+        const listEl = document.getElementById("fsEntriesList");
+        listEl.innerHTML = "";
+        const currentSel = document.getElementById("selectedFilePath").value.trim();
+
+        if (!data.entries || data.entries.length === 0) {
+          listEl.innerHTML = `<div style="padding:16px;text-align:center;color:var(--text-muted);">ไม่พบโฟลเดอร์หรือไฟล์ข้อมูลที่รองรับในตำแหน่งนี้</div>`;
+          return;
+        }
+
+        data.entries.forEach((entry) => {
+          const row = document.createElement("div");
+          row.className = "fs-item" + (currentSel && entry.path === currentSel ? " selected" : "");
+          const left = document.createElement("span");
+          const isGis = /\.(shp|geojson|gpkg)$/i.test(entry.name);
+          left.textContent = (entry.is_dir ? "📁 " : (isGis ? "🗺 " : "📄 ")) + entry.name;
+          const right = document.createElement("span");
+          right.style.color = "var(--text-muted)";
+          right.style.fontFamily = "var(--font-mono)";
+          right.style.fontSize = "0.75rem";
+          right.textContent = entry.is_dir ? "เปิดโฟลเดอร์ →" : formatBytes(entry.size_bytes);
+          row.append(left, right);
+
+          row.onclick = () => {
+            if (entry.is_dir) {
+              browseDir(entry.path);
+            } else {
+              listEl.querySelectorAll(".fs-item").forEach((el) => el.classList.remove("selected"));
+              row.classList.add("selected");
+              selectDataFile(entry.path, entry.name);
+            }
+          };
+          listEl.appendChild(row);
+        });
+      } catch (err) {
+        alert("สำรวจโฟลเดอร์ไม่สำเร็จ: " + err.message);
+      }
+    }
+
+    function browseParentDir() {
+      if (currentBrowseParent) browseDir(currentBrowseParent);
+    }
+
+    function onManualFilePathInput(rawVal) {
+      const cleaned = rawVal.trim().replace(/^r["']|["']$/g, "");
+      if (!cleaned) return;
+      const parts = cleaned.split(/[\\/]/);
+      const fname = parts[parts.length - 1] || "data.csv";
+      updateLoaderFieldsByFilename(cleaned, fname, false);
+    }
+
+    async function handleFileUpload(file) {
+      if (!file) return;
+      setBusyState(true, `กำลังอัปโหลด ${file.name}...`);
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await fetch("/api/upload", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!data.ok) {
+          alert(data.error || "อัปโหลดไฟล์ล้มเหลว");
+          setBusyState(false, "อัปโหลดล้มเหลว", "error");
+          return;
+        }
+        setBusyState(false, `อัปโหลด ${data.name} สำเร็จ`);
+        await selectDataFile(data.path, data.name);
+      } catch (err) {
+        setBusyState(false, "อัปโหลดล้มเหลว", "error");
+        alert("อัปโหลดไฟล์ล้มเหลว: " + err.message);
+      }
+    }
+
+    async function updateLoaderFieldsByFilename(fullPath, fileName, fetchSheets = true) {
+      const lower = fileName.toLowerCase();
+      const isGis = /\.(shp|geojson|gpkg)$/.test(lower);
+      const stem = fileName.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_]/g, "_").replace(/^(\d)/, "_$1");
+      if (stem && stem !== "_" && !/^_+$/.test(stem)) {
+        const prefix = isGis ? "gdf_" : "df_";
+        document.getElementById("loaderVarName").value = `${prefix}${stem.toLowerCase().slice(0, 18)}`;
+      }
+
+      const isCsv = /\.(csv|tsv|txt)$/.test(lower);
+      const isExcel = /\.(xlsx|xls)$/.test(lower);
+
+      document.getElementById("execModeField").style.display = isGis ? "none" : "flex";
+      document.getElementById("csvSepField").style.display = isCsv ? "flex" : "none";
+      document.getElementById("csvEncField").style.display = isCsv ? "flex" : "none";
+      document.getElementById("csvSchemaField").style.display = isCsv ? "flex" : "none";
+      document.getElementById("excelSheetField").style.display = isExcel ? "flex" : "none";
+
+      if (lower.endsWith(".tsv")) document.getElementById("loaderCsvSep").value = "TAB";
+
+      if (isExcel && fetchSheets) {
+        const sheetSel = document.getElementById("loaderExcelSheet");
+        sheetSel.innerHTML = `<option value="">กำลังอ่านรายชื่อ Sheet...</option>`;
+        try {
+          const res = await fetch("/api/excel-sheets", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: fullPath })
+          });
+          const data = await res.json();
+          sheetSel.innerHTML = "";
+          if (data.ok && data.sheets && data.sheets.length > 0) {
+            data.sheets.forEach((sh) => {
+              const opt = document.createElement("option");
+              opt.value = sh;
+              opt.textContent = sh;
+              sheetSel.appendChild(opt);
+            });
+          } else {
+            sheetSel.innerHTML = `<option value="">Sheet แรก (ค่าเริ่มต้น)</option>`;
+          }
+        } catch (_) {
+          sheetSel.innerHTML = `<option value="">Sheet แรก (ค่าเริ่มต้น)</option>`;
+        }
+      }
+    }
+
+    async function selectDataFile(fullPath, fileName) {
+      document.getElementById("selectedFilePath").value = fullPath;
+      await updateLoaderFieldsByFilename(fullPath, fileName, true);
+    }
+
+    async function insertLoaderCode(runImmediately) {
+      const rawInput = document.getElementById("selectedFilePath").value.trim();
+      const filePath = rawInput.replace(/^r["']|["']$/g, "");
+      if (!filePath) {
+        alert("กรุณากดปุ่ม Browse เลือกไฟล์ข้อมูลก่อนครับ");
+        return;
+      }
+
+      const varName = (document.getElementById("loaderVarName").value.trim() || "df").replace(/\s+/g, "_");
+      const mode = document.getElementById("loaderExecMode").value;
+      const lower = filePath.toLowerCase();
+      const safeRawPath = `r"${filePath.replace(/"/g, '\\"')}"`;
+
+      let snippet = "";
+      let previewExpr = varName;
+
+      if (/\.(shp|geojson|gpkg)$/.test(lower)) {
+        snippet = `${varName} = gpd.read_file(${safeRawPath})`;
+        previewExpr = varName;
+      } else if (/\.(csv|tsv|txt)$/.test(lower)) {
+        const sep = document.getElementById("loaderCsvSep").value;
+        const enc = document.getElementById("loaderCsvEnc").value;
+        const schemaMode = document.getElementById("loaderCsvSchema").value;
+        const sepLiteral = sep === "TAB" ? '"\\t"' : `"${sep}"`;
+
+        let extraArgs = "";
+        let postChain = "";
+        if (schemaMode === "full") {
+          extraArgs += ", infer_schema_length=100000";
+        } else if (schemaMode === "safe_str") {
+          extraArgs += ", infer_schema=False";
+          postChain = ".with_columns(pl.all().str.strip_chars())";
+        } else if (schemaMode === "ignore_err") {
+          extraArgs += ", infer_schema_length=100000, ignore_errors=True";
+        }
+
+        if (enc === "cp874") {
+          snippet = `${varName} = read_csv_encoded(${safeRawPath}, encoding="cp874", separator=${sepLiteral}${extraArgs})${postChain}`;
+          if (mode === "lazy") snippet += ".lazy()";
+        } else {
+          const fn = mode === "lazy" ? "pl.scan_csv" : "pl.read_csv";
+          const encArg = enc === "utf8-lossy" ? `, encoding="utf8-lossy"` : "";
+          snippet = `${varName} = ${fn}(${safeRawPath}, separator=${sepLiteral}${encArg}${extraArgs})${postChain}`;
+        }
+        previewExpr = mode === "lazy" ? `${varName}.head(100).collect()` : varName;
+      } else if (/\.(xlsx|xls)$/.test(lower)) {
+        const sheetName = document.getElementById("loaderExcelSheet").value;
+        const sheetArg = sheetName ? `, sheet_name="${sheetName.replace(/"/g, '\\"')}"` : "";
+        snippet = `${varName} = pl.read_excel(${safeRawPath}${sheetArg})`;
+        if (mode === "lazy") snippet += ".lazy()";
+        previewExpr = mode === "lazy" ? `${varName}.head(100).collect()` : varName;
+      } else if (/\.(parquet|pq)$/.test(lower)) {
+        const fn = mode === "lazy" ? "pl.scan_parquet" : "pl.read_parquet";
+        snippet = `${varName} = ${fn}(${safeRawPath})`;
+        previewExpr = mode === "lazy" ? `${varName}.head(100).collect()` : varName;
+      } else if (/\.(ndjson|jsonl)$/.test(lower)) {
+        const fn = mode === "lazy" ? "pl.scan_ndjson" : "pl.read_ndjson";
+        snippet = `${varName} = ${fn}(${safeRawPath})`;
+        previewExpr = mode === "lazy" ? `${varName}.head(100).collect()` : varName;
+      } else {
+        snippet = `${varName} = pl.read_json(${safeRawPath})`;
+      }
+
+      const fullCode = `${snippet}\n${previewExpr}`;
+
+      closeLoaderModal();
+      const targetCell = activeCellId ? addCellAfter(activeCellId, fullCode, "code") : addCell(fullCode, "code");
+      if (runImmediately) await runCell(targetCell.id, false);
+    }
+
+    // ======================== SAVE / LOAD (.ipynb, .py, .json) ========================
+
+    function downloadTextFile(filename, content, mimeType) {
+      const blob = new Blob([content], { type: mimeType });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
       a.href = url;
-      a.download = `polars-notebook-${stamp}.json`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
     }
 
-    function loadNotebook(event) {
+    function saveIpynb() {
+      const nb = {
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: "Python 3 (Polars ETL)", language: "python", name: "python3" },
+          language_info: { name: "python", version: "3.12" }
+        },
+        cells: cells.map((c) => {
+          const code = getCellCode(c);
+          const lines = code.split("\n").map((line, idx, arr) => (idx < arr.length - 1 ? line + "\n" : line));
+          if (c.type === "markdown") {
+            return {
+              id: c.id,
+              cell_type: "markdown",
+              metadata: {},
+              source: lines
+            };
+          }
+          return {
+            id: c.id,
+            cell_type: "code",
+            execution_count: typeof c.execCount === "number" ? c.execCount : null,
+            metadata: {},
+            outputs: [],
+            source: lines
+          };
+        })
+      };
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+      downloadTextFile(`polars-etl-${stamp}.ipynb`, JSON.stringify(nb, null, 2), "application/x-ipynb+json;charset=utf-8");
+    }
+
+    function exportPyScript() {
+      const header = ["# -*- coding: utf-8 -*-", "# Exported from Polars ETL Notebook", "import polars as pl", ""].join("\n");
+      const blocks = cells.map((c, i) => {
+        const raw = getCellCode(c).trim();
+        if (c.type === "markdown") {
+          const commented = raw.split("\n").map((l) => (l ? `# ${l}` : "#")).join("\n");
+          return `# %% [markdown]\n${commented}\n`;
+        }
+        return `# %% [Cell ${i + 1}]\n${raw}\n`;
+      });
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+      downloadTextFile(`polars-etl-${stamp}.py`, header + "\n" + blocks.join("\n"), "text/x-python;charset=utf-8");
+    }
+
+    function loadNotebookFile(event) {
       const file = event.target.files[0];
       if (!file) return;
       const reader = new FileReader();
       reader.onload = (e) => {
         try {
-          const parsed = JSON.parse(e.target.result);
-          if (!parsed || !Array.isArray(parsed.cells)) {
-            alert("รูปแบบไฟล์ Notebook JSON ไม่ถูกต้อง");
-            return;
+          const text = String(e.target.result || "");
+          const lower = file.name.toLowerCase();
+          let loadedItems = [];
+
+          if (lower.endsWith(".py")) {
+            const regex = /^#\s*%%(.*)$/gm;
+            let match;
+            const markers = [];
+            while ((match = regex.exec(text)) !== null) {
+              markers.push({ index: match.index, end: regex.lastIndex, header: match[1] || "" });
+            }
+            if (markers.length === 0) {
+              loadedItems.push({ type: "code", rendered: false, code: text.trim() });
+            } else {
+              markers.forEach((m, idx) => {
+                const sliceEnd = idx + 1 < markers.length ? markers[idx + 1].index : text.length;
+                const body = text.slice(m.end, sliceEnd).trim();
+                const isMd = /\[markdown\]|\bmarkdown\b/i.test(m.header);
+                if (isMd) {
+                  const unprefixed = body.split("\n").map((l) => l.replace(/^#\s?/, "")).join("\n");
+                  loadedItems.push({ type: "markdown", rendered: true, code: unprefixed });
+                } else {
+                  loadedItems.push({ type: "code", rendered: false, code: body });
+                }
+              });
+            }
+          } else {
+            const parsed = JSON.parse(text);
+            if (Array.isArray(parsed.cells)) {
+              loadedItems = parsed.cells
+                .filter((item) => !item.cell_type || item.cell_type === "code" || item.cell_type === "markdown")
+                .map((item) => {
+                  let src = "";
+                  if (Array.isArray(item.source)) src = item.source.join("");
+                  else if (typeof item.source === "string") src = item.source;
+                  else if (typeof item.code === "string") src = item.code;
+                  const isMd = item.cell_type === "markdown" || item.type === "markdown";
+                  return { type: isMd ? "markdown" : "code", rendered: isMd, code: src };
+                });
+            } else {
+              throw new Error("โครงสร้างไฟล์ไม่ใช่ .ipynb หรือ .json ที่รองรับ");
+            }
           }
-          cells = parsed.cells.map((item) => ({
+
+          if (loadedItems.length === 0) loadedItems = [{ type: "code", rendered: false, code: "" }];
+          cells = loadedItems.map((item) => ({
             id: genId(),
-            code: typeof item.code === "string" ? item.code : "",
+            type: item.type,
+            rendered: Boolean(item.rendered),
+            code: item.code,
             execCount: null,
             elapsedMs: null,
             lastResponse: null
           }));
-          if (cells.length === 0) {
-            cells.push({ id: genId(), code: "", execCount: null, elapsedMs: null, lastResponse: null });
-          }
+          activeCellId = cells[0].id;
           renderAllCells();
-          setStatus("", `โหลดไฟล์ ${file.name} สำเร็จ`);
+          saveDraftToLocal();
+          setBusyState(false, `เปิดไฟล์ ${file.name} สำเร็จ`);
         } catch (err) {
-          alert("ไม่สามารถอ่านไฟล์ JSON ได้: " + err.message);
+          alert("ไม่สามารถเปิดไฟล์ได้: " + err.message);
         } finally {
           event.target.value = "";
         }
@@ -838,15 +2965,35 @@
       reader.readAsText(file, "UTF-8");
     }
 
-    // เริ่มต้นสร้าง Cell ตัวอย่าง
-    cells = DEFAULT_CELLS.map((c) => ({
-      id: genId(),
-      code: c.code,
-      execCount: null,
-      elapsedMs: null,
-      lastResponse: null
-    }));
-    renderAllCells();
+    function initNotebook() {
+      let initialList = DEFAULT_CELLS;
+      try {
+        const saved = localStorage.getItem(AUTOSAVE_KEY) || localStorage.getItem(LEGACY_AUTOSAVE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0 && parsed.some((x) => x.code && x.code.trim())) {
+            initialList = parsed;
+          }
+        }
+      } catch (_) {}
+
+      cells = initialList.map((item) => ({
+        id: genId(),
+        type: item.type === "markdown" ? "markdown" : "code",
+        rendered: item.type === "markdown" ? (item.rendered !== false) : false,
+        code: typeof item.code === "string" ? item.code : "",
+        execCount: null,
+        elapsedMs: null,
+        lastResponse: null
+      }));
+      activeCellId = cells[0].id;
+      renderAllCells();
+      pollSystemMetrics();
+      refreshVariables();
+      setInterval(pollSystemMetrics, 2000);
+    }
+
+    initNotebook();
   </script>
 </body>
 </html>

@@ -15,30 +15,34 @@ fn download_url(url: &str) -> String {
     String::from_utf8(output.stdout).unwrap_or_else(|e| panic!("ข้อมูลจาก {url} ไม่ใช่ UTF-8: {e}"))
 }
 
+fn ensure_vendor_file(vendor_dir: &PathBuf, filename: &str, url: &str) {
+    let dest = vendor_dir.join(filename);
+    let ready = dest.metadata().map(|m| m.len() > 500).unwrap_or(false);
+    if !ready {
+        let content = download_url(url);
+        fs::write(&dest, content)
+            .unwrap_or_else(|e| panic!("เขียนไฟล์ assets/vendor/{filename} ไม่สำเร็จ: {e}"));
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/index.html");
     println!("cargo:rerun-if-changed=src/worker.py");
-    println!("cargo:rerun-if-changed=assets/runtime.tar.zst");
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let assets_dir = manifest_dir.join("assets");
-    fs::create_dir_all(&assets_dir).expect("สร้างโฟลเดอร์ assets ไม่สำเร็จ");
+    let vendor_dir = assets_dir.join("vendor");
+    fs::create_dir_all(&vendor_dir).expect("สร้างโฟลเดอร์ assets/vendor ไม่สำเร็จ");
 
-    let runtime_zst = assets_dir.join("runtime.tar.zst");
-    if !runtime_zst.exists() {
-        panic!(
-            "ไม่พบไฟล์ assets/runtime.tar.zst กรุณารันสคริปต์ scripts/setup_runtime ก่อนสั่ง cargo build"
-        );
-    }
-
+    // 1) CodeMirror 5.65.16 (ของเดิม)
     let out_css = assets_dir.join("codemirror.css");
     let out_js = assets_dir.join("codemirror.js");
 
     let css_ready = out_css.metadata().map(|m| m.len() > 1000).unwrap_or(false);
     let js_ready = out_js.metadata().map(|m| m.len() > 1000).unwrap_or(false);
 
-    let base_url = "https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16";
+    let cm_base = "https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16";
 
     if !css_ready {
         let css_files = [
@@ -49,7 +53,7 @@ fn main() {
         let mut bundled_css = String::new();
         for rel in css_files {
             bundled_css.push_str(&format!("/* === {rel} === */\n"));
-            bundled_css.push_str(&download_url(&format!("{base_url}/{rel}")));
+            bundled_css.push_str(&download_url(&format!("{cm_base}/{rel}")));
             bundled_css.push('\n');
         }
         fs::write(&out_css, bundled_css).expect("เขียนไฟล์ assets/codemirror.css ไม่สำเร็จ");
@@ -67,9 +71,41 @@ fn main() {
         let mut bundled_js = String::new();
         for rel in js_files {
             bundled_js.push_str(&format!("/* === {rel} === */\n"));
-            bundled_js.push_str(&download_url(&format!("{base_url}/{rel}")));
+            bundled_js.push_str(&download_url(&format!("{cm_base}/{rel}")));
             bundled_js.push_str("\n;\n");
         }
         fs::write(&out_js, bundled_js).expect("เขียนไฟล์ assets/codemirror.js ไม่สำเร็จ");
+    }
+
+    // 2) Vega-Lite + Leaflet + Leaflet.heat (ส่วนที่ 5 แบบ Offline 100%)
+    let vendor_assets = [
+        (
+            "vega.min.js",
+            "https://cdn.jsdelivr.net/npm/vega@5.30.0/build/vega.min.js",
+        ),
+        (
+            "vega-lite.min.js",
+            "https://cdn.jsdelivr.net/npm/vega-lite@5.21.0/build/vega-lite.min.js",
+        ),
+        (
+            "vega-embed.min.js",
+            "https://cdn.jsdelivr.net/npm/vega-embed@6.26.0/build/vega-embed.min.js",
+        ),
+        (
+            "leaflet.js",
+            "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js",
+        ),
+        (
+            "leaflet.css",
+            "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css",
+        ),
+        (
+            "leaflet-heat.js",
+            "https://cdn.jsdelivr.net/npm/leaflet.heat@0.2.0/dist/leaflet-heat.js",
+        ),
+    ];
+
+    for (filename, url) in vendor_assets {
+        ensure_vendor_file(&vendor_dir, filename, url);
     }
 }
