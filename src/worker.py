@@ -2107,20 +2107,9 @@ def rank_match(candidate: str, typed: str):
         return (3, cl)
     return None
 
-def _find_nearest_df_var(prefix_full: str, namespace: dict):
-    """หาชื่อตัวแปร DataFrame/LazyFrame ที่อยู่ใกล้เคอร์เซอร์ที่สุดใน cell"""
-    cleaned, _ = _strip_comments_and_check_string(prefix_full)
-    tokens = re.findall(r"\b([A-Za-z_]\w*)\b", cleaned)
-    for tok in reversed(tokens):
-        if tok in namespace:
-            cand = namespace[tok]
-            if isinstance(cand, (pl.DataFrame, pl.LazyFrame)) or _is_pandas_df(cand):
-                return tok
-    return None
-
 
 def get_completions(code: str, line: int, ch: int, namespace: dict) -> dict:
-    lines = code.split("\n")
+    lines = code.splitlines()
     if line < 0 or line >= len(lines):
         return {"ok": True, "from_ch": ch, "to_ch": ch, "items": [], "signature": None}
 
@@ -2169,23 +2158,177 @@ def get_completions(code: str, line: int, ch: int, namespace: dict) -> dict:
                     cand = namespace[root_m.group(1)]
                     if isinstance(cand, (pl.DataFrame, pl.LazyFrame)) or _is_pandas_df(cand):
                         target_var = root_m.group(1)
-            if target_var is None:
-                target_var = _find_nearest_df_var(prefix_full, namespace)
-
             cols = collect_dataframe_columns(namespace, target_var) or collect_dataframe_columns(namespace, None)
-            scored_cols = []
-            for c in cols:
-                rk = rank_match(c["text"], typed)
-                if rk is not None:
-                    scored_cols.append((rk, c))
-            scored_cols.sort(key=lambda pair: pair[0])
+            filtered = [c for c in cols if typed.lower() in c["text"].lower()]
             return {
                 "ok": True,
                 "from_ch": ch - len(typed),
                 "to_ch": ch,
-                "items": [pair[1] for pair in scored_cols[:120]],
+                "items": filtered[:120],
                 "signature": signature_hint,
             }
+
+    # 2. บริบท Attribute / Method (รองรับ .str.to_datetime, .dt.replace_time_zone, .plot. และ Chaining หลายบรรทัด)
+    dot_match = re.search(r"\.([A-Za-z_]\w*)?$", prefix_line)
+    if dot_match and not inside_full_str:
+        typed = dot_match.group(1) or ""
+        dot_pos = dot_match.start()
+        before_dot_full = "\n".join(lines[:line] + [prefix_line[:dot_pos]])
+        cleaned_before, before_inside_str = _strip_comments_and_check_string(before_dot_full)
+        if not before_inside_str:
+            base_expr = _extract_chain_at_end(cleaned_before)
+            if base_expr and not base_expr.isdigit():
+                target_obj = resolve_dotted_object(base_expr, namespace)
+                if target_obj is not None:
+                    scored = []
+                    seen_attrs = set()
+
+                    extra_marks = []
+                    if _is_polars_df_plot(target_obj):
+                        extra_marks = _PL_DF_PLOT_MARKS
+                    elif _is_polars_series_plot(target_obj):
+                        extra_marks = _PL_SERIES_PLOT_MARKS
+
+                    for mname, mmeta in extra_marks:
+                        rk = rank_match(mname, typed)
+                        if rk is not None:
+                            scored.append(((0, rk[0], rk[1]), {"text": mname, "display": mname, "meta": mmeta}))
+                            seen_attrs.add(mname)
+
+                    for name in dir(target_obj):
+                        if name in seen_attrs:
+                            continue
+                        if name.startswith("_") and not typed.startswith("_"):
+                            continue
+                        rk = rank_match(name, typed)
+                        if rk is None:
+                            continue
+                        try:
+                            attr_val = getattr(target_obj, name)
+                            if isinstance(attr_val, type):
+                                meta = "class"
+                            elif callable(attr_val):
+                                meta = "fn()"
+                            else:
+                                meta = type(attr_val).__name__
+                        except Exception:
+                            meta = "property"
+                        scored.append(((1, rk[0], rk[1]), {"text": name, "display": name, "meta": meta}))
+                        seen_attrs.add(name)
+
+                    scored.sort(key=lambda pair: pair[0])
+                    items = [pair[1] for pair in scored[:500]]
+
+                    if typed and hasattr(target_obj, typed):
+                        try:
+                            exact_attr = getattr(target_obj, typed, None)
+                            if callable(exact_attr):
+                                sig_str, _ = extract_callable_signature(exact_attr, f"{base_expr}.{typed}")
+                                if sig_str:
+                                    signature_hint = sig_str
+                        except Exception:
+                            pass
+
+                    return {
+                        "ok": True,
+                        "from_ch": ch - len(typed),
+                        "to_ch": ch,
+                        "items": items,
+                        "signature": signature_hint,
+                    }
+
+    # 3. เพิ่งพิมพ์ "(" หรือ "," ในวงเล็บฟังก์ชัน
+    if call_kw_candidates and not inside_full_str and re.search(r"(?:\(|,)\s*$", prefix_line):
+        return {
+            "ok": True,
+            "from_ch": ch,
+            "to_ch": ch,
+            "items": call_kw_candidates[:80],
+            "signature": signature_hint,
+        }
+
+    # 4. พิมพ์ชื่อตัวแปร / keyword / helper
+    if inside_full_str:
+        return {"ok": True, "from_ch": ch, "to_ch": ch, "items": [], "signature": signature_hint}
+
+    ident_match = re.search(r"([A-Za-z_\u0e00-\u0e7f][\w\u0e00-\u0e7f]*)$", prefix_line)
+    typed = ident_match.group(1) if ident_match else ""
+    if not typed:
+        return {"ok": True, "from_ch": ch, "to_ch": ch, "items": [], "signature": signature_hint}
+
+    scored = []
+    seen_names = set()
+
+    if call_kw_candidates:
+        before_ident = prefix_line[: ch - len(typed)].rstrip()
+        if before_ident.endswith(("(", ",")):
+            for kw_item in call_kw_candidates:
+                raw_param = kw_item["text"].rstrip("=")
+                rk = rank_match(raw_param, typed)
+                if rk is not None:
+                    scored.append(((0, rk[0], rk[1]), kw_item))
+                    seen_names.add(kw_item["text"])
+
+    for v in list_user_variables(namespace):
+        rk = rank_match(v["name"], typed)
+        if rk is not None:
+            scored.append((
+                (1, rk[0], rk[1]),
+                {"text": v["name"], "display": v["name"], "meta": f"{v['type']} ({v['detail']})"},
+            ))
+            seen_names.add(v["name"])
+
+    helpers = [
+        ("re", "module regex"),
+        ("pl", "module polars"),
+        ("pd", "module pandas"),
+        ("np", "module numpy"),
+        ("gpd", "module geopandas"),
+        ("alt", "module altair"),
+        ("scipy", "module scipy"),
+        ("stats", "module scipy.stats"),
+        ("sklearn", "module scikit-learn"),
+        *PRELOADED_HINTS,
+        ("read_csv_encoded", "fn(path, encoding='cp874')"),
+        ("to_geodf", "fn(df, lat_col='LAT', lon_col='LONG')"),
+        ("plot_chart", "fn(df, chart_type, x, y, color)"),
+        ("plot_map", "fn(df, lat_col, lon_col, gdf_layers)"),
+        ("epi_2x2", "fn(a, b, c, d, conf=0.95) -> OR, RR, Chi2, Fisher"),
+        ("epi_prevalence", "fn(cases, total, conf=0.95) -> Wilson/Exact CI"),
+        ("epi_diagnostic", "fn(tp, fp, fn, tn, conf=0.95) -> Se, Sp, PPV, NPV"),
+        ("plot_epicurve", "fn(df, date_col, group_col, freq='W')"),
+    ]
+    for helper_name, meta in helpers:
+        if helper_name not in namespace or helper_name in seen_names:
+            continue
+        rk = rank_match(helper_name, typed)
+        if rk is not None:
+            scored.append(((1, rk[0], rk[1]), {"text": helper_name, "display": helper_name, "meta": meta}))
+            seen_names.add(helper_name)
+
+    for kw in keyword.kwlist:
+        rk = rank_match(kw, typed)
+        if rk is not None and kw not in seen_names:
+            scored.append(((2, rk[0], rk[1]), {"text": kw, "display": kw, "meta": "keyword"}))
+            seen_names.add(kw)
+
+    for bname in dir(builtins):
+        if bname.startswith("_") or bname in seen_names:
+            continue
+        rk = rank_match(bname, typed)
+        if rk is not None:
+            scored.append(((3, rk[0], rk[1]), {"text": bname, "display": bname, "meta": "builtin"}))
+            seen_names.add(bname)
+
+    scored.sort(key=lambda pair: pair[0])
+    return {
+        "ok": True,
+        "from_ch": ch - len(typed),
+        "to_ch": ch,
+        "items": [pair[1] for pair in scored[:80]],
+        "signature": signature_hint,
+    }
+
 
 # ======================== EXCEL SHEETS & EXPORT ========================
 
