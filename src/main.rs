@@ -1561,8 +1561,21 @@ end run
     match picked {
         Ok(Ok(Some(chosen_path))) => {
             let mut final_path = PathBuf::from(&chosen_path);
-            if final_path.extension().is_none() && !clean_ext.is_empty() {
-                final_path.set_extension(&clean_ext);
+            if !clean_ext.is_empty() {
+                let has_valid_ext = final_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| {
+                        e.eq_ignore_ascii_case(&clean_ext)
+                            || (clean_ext == "ipynb" && e.eq_ignore_ascii_case("json"))
+                    })
+                    .unwrap_or(false);
+                if !has_valid_ext {
+                    let mut os_path = final_path.into_os_string();
+                    os_path.push(".");
+                    os_path.push(&clean_ext);
+                    final_path = PathBuf::from(os_path);
+                }
             }
             if let Err(e) = fs::write(&final_path, req.content.as_bytes()) {
                 return (

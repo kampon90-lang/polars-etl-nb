@@ -2108,8 +2108,20 @@ def rank_match(candidate: str, typed: str):
     return None
 
 
+def _find_nearest_df_var(prefix_full: str, namespace: dict):
+    """หาชื่อตัวแปร DataFrame/LazyFrame ที่อยู่ใกล้เคอร์เซอร์ที่สุดใน cell"""
+    cleaned, _ = _strip_comments_and_check_string(prefix_full)
+    tokens = re.findall(r"\b([A-Za-z_]\w*)\b", cleaned)
+    for tok in reversed(tokens):
+        if tok in namespace:
+            cand = namespace[tok]
+            if isinstance(cand, (pl.DataFrame, pl.LazyFrame)) or _is_pandas_df(cand):
+                return tok
+    return None
+
+
 def get_completions(code: str, line: int, ch: int, namespace: dict) -> dict:
-    lines = code.splitlines()
+    lines = code.split("\n")
     if line < 0 or line >= len(lines):
         return {"ok": True, "from_ch": ch, "to_ch": ch, "items": [], "signature": None}
 
@@ -2158,13 +2170,20 @@ def get_completions(code: str, line: int, ch: int, namespace: dict) -> dict:
                     cand = namespace[root_m.group(1)]
                     if isinstance(cand, (pl.DataFrame, pl.LazyFrame)) or _is_pandas_df(cand):
                         target_var = root_m.group(1)
+            if target_var is None:
+                target_var = _find_nearest_df_var(prefix_full, namespace)
             cols = collect_dataframe_columns(namespace, target_var) or collect_dataframe_columns(namespace, None)
-            filtered = [c for c in cols if typed.lower() in c["text"].lower()]
+            scored_cols = []
+            for c in cols:
+                rk = rank_match(c["text"], typed)
+                if rk is not None:
+                    scored_cols.append((rk, c))
+            scored_cols.sort(key=lambda pair: pair[0])
             return {
                 "ok": True,
                 "from_ch": ch - len(typed),
                 "to_ch": ch,
-                "items": filtered[:120],
+                "items": [pair[1] for pair in scored_cols[:120]],
                 "signature": signature_hint,
             }
 
@@ -2393,7 +2412,9 @@ def export_dataframe_to_file(namespace: dict, var_name: str, fmt: str, out_path:
             ws.append(list(df.columns))
             for row in df.rows():
                 ws.append([
-                    val.isoformat()
+                    val.replace(tzinfo=None)
+                    if isinstance(val, datetime.datetime) and val.tzinfo is not None
+                    else val.isoformat()
                     if isinstance(val, datetime.time) and hasattr(val, "isoformat")
                     else str(val)
                     if isinstance(val, (list, dict, datetime.timedelta))

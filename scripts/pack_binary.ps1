@@ -30,6 +30,10 @@ if (-not [BitConverter]::IsLittleEndian) {
 }
 $MagicBytes = [System.Text.Encoding]::ASCII.GetBytes("PETLRT01")
 
+Write-Host "Stopping any running polars-etl-notebook process..."
+Stop-Process -Name "polars-etl-notebook" -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 300
+
 Write-Host "Packing single binary (streaming append) -> $OutExe ..."
 $OutStream = [System.IO.File]::Open($OutExe, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write)
 try {
