@@ -900,7 +900,7 @@ def list_user_variables(namespace: dict) -> list:
                 cols = len(val.collect_schema().names())
                 detail = f"Lazy ({cols} cols)"
             except Exception:
-                detail = "LazyFrame"
+                detail = "Lazy (Schema Error)"
             type_name = "LazyFrame"
         elif isinstance(val, pl.Series):
             type_name = f"Series[{val.dtype}]"
@@ -2380,23 +2380,22 @@ def export_dataframe_to_file(namespace: dict, var_name: str, fmt: str, out_path:
     if obj is None:
         return {"ok": False, "error": f"ไม่พบตัวแปร '{var_name}' ในหน่วยความจำ"}
 
-    if isinstance(obj, pl.Series):
-        df = obj.to_frame()
-    elif isinstance(obj, pl.LazyFrame):
-        df = obj.collect()
-    elif isinstance(obj, pl.DataFrame):
-        df = obj
-    elif _is_geo_df(obj):
-        tmp = obj.copy()
-        geom_col = tmp.geometry.name
-        tmp[geom_col] = tmp[geom_col].apply(lambda g: g.wkt if g is not None else None)
-        df = _pandas_to_pl(pd.DataFrame(tmp))
-    elif _is_pandas_df(obj):
-        df = _pandas_to_pl(obj)
-    else:
-        return {"ok": False, "error": f"ตัวแปร '{var_name}' ไม่ใช่ตาราง DataFrame"}
-
     try:
+        if isinstance(obj, pl.Series):
+            df = obj.to_frame()
+        elif isinstance(obj, pl.LazyFrame):
+            df = obj.collect()
+        elif isinstance(obj, pl.DataFrame):
+            df = obj
+        elif _is_geo_df(obj):
+            tmp = obj.copy()
+            geom_col = tmp.geometry.name
+            tmp[geom_col] = tmp[geom_col].apply(lambda g: g.wkt if g is not None else None)
+            df = _pandas_to_pl(pd.DataFrame(tmp))
+        elif _is_pandas_df(obj):
+            df = _pandas_to_pl(obj)
+        else:
+            return {"ok": False, "error": f"ตัวแปร '{var_name}' ไม่ใช่ตาราง DataFrame"}
         if fmt == "csv":
             csv_text = df.write_csv()
             with open(out_path, "wb") as fh:
@@ -2453,56 +2452,69 @@ def main() -> None:
 
         action = req.get("action", "run")
 
-        if action == "run":
-            execution_count += 1
-            send_json(execute_cell(req.get("code", ""), namespace, execution_count))
-        elif action == "format":
-            send_json(format_python_code(req.get("code", "")))
-        elif action == "complete":
-            send_json(
-                get_completions(
-                    req.get("code", ""),
-                    int(req.get("line", 0)),
-                    int(req.get("ch", 0)),
-                    namespace,
+        try:
+            if action == "run":
+                execution_count += 1
+                send_json(execute_cell(req.get("code", ""), namespace, execution_count))
+            elif action == "format":
+                send_json(format_python_code(req.get("code", "")))
+            elif action == "complete":
+                send_json(
+                    get_completions(
+                        req.get("code", ""),
+                        int(req.get("line", 0)),
+                        int(req.get("ch", 0)),
+                        namespace,
+                    )
                 )
-            )
-        elif action == "variables":
-            send_json({"ok": True, "variables": list_user_variables(namespace)})
-        elif action == "inspect":
-            vname = req.get("name", "")
-            if vname not in namespace:
-                send_json({"ok": False, "error": f"ไม่พบตัวแปร '{vname}'"})
-            else:
-                send_json({
-                    "ok": True,
-                    "name": vname,
-                    "result": serialize_result(namespace[vname], namespace, vname),
-                })
-        elif action == "delete_var":
-            vname = req.get("name", "")
-            if vname in namespace and vname not in PROTECTED_KEYS:
-                del namespace[vname]
+            elif action == "variables":
+                send_json({"ok": True, "variables": list_user_variables(namespace)})
+            elif action == "inspect":
+                vname = req.get("name", "")
+                if vname not in namespace:
+                    send_json({"ok": False, "error": f"ไม่พบตัวแปร '{vname}'"})
+                else:
+                    try:
+                        res_obj = serialize_result(namespace[vname], namespace, vname)
+                        send_json({
+                            "ok": True,
+                            "name": vname,
+                            "result": res_obj,
+                        })
+                    except Exception as exc:
+                        send_json({
+                            "ok": False,
+                            "error": f"ไม่สามารถดูข้อมูลตัวแปร '{vname}' ได้ ({type(exc).__name__}): {exc}",
+                        })
+            elif action == "delete_var":
+                vname = req.get("name", "")
+                if vname in namespace and vname not in PROTECTED_KEYS:
+                    del namespace[vname]
+                    gc.collect()
+                send_json({"ok": True, "variables": list_user_variables(namespace)})
+            elif action == "clear_vars":
+                namespace.clear()
+                namespace.update(make_base_namespace())
                 gc.collect()
-            send_json({"ok": True, "variables": list_user_variables(namespace)})
-        elif action == "clear_vars":
-            namespace.clear()
-            namespace.update(make_base_namespace())
-            gc.collect()
-            send_json({"ok": True, "variables": list_user_variables(namespace)})
-        elif action == "excel_sheets":
-            send_json(get_excel_sheets(req.get("path", "")))
-        elif action == "export":
-            send_json(
-                export_dataframe_to_file(
-                    namespace,
-                    req.get("var_name", "__last_df__"),
-                    req.get("format", "csv"),
-                    req.get("out_path", ""),
+                send_json({"ok": True, "variables": list_user_variables(namespace)})
+            elif action == "excel_sheets":
+                send_json(get_excel_sheets(req.get("path", "")))
+            elif action == "export":
+                send_json(
+                    export_dataframe_to_file(
+                        namespace,
+                        req.get("var_name", "__last_df__"),
+                        req.get("format", "csv"),
+                        req.get("out_path", ""),
+                    )
                 )
-            )
-        else:
-            send_json({"ok": False, "error": f"ไม่รู้จัก action: {action}"})
+            else:
+                send_json({"ok": False, "error": f"ไม่รู้จัก action: {action}"})
+        except Exception as exc:
+            send_json({
+                "ok": False,
+                "error": f"เกิดข้อผิดพลาดใน Worker ({action}): {type(exc).__name__}: {exc}",
+            })
 
 
 if __name__ == "__main__":
