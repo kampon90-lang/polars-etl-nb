@@ -483,6 +483,7 @@ name = "polars-etl-notebook"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-core",
  "serde",
  "serde_json",
  "sysinfo",

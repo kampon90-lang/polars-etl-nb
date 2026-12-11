@@ -124,6 +124,175 @@
     .cell.active-cell { border-color: var(--border-focus); box-shadow: 0 0 0 1px rgba(87, 115, 140, 0.22); }
     .cell.md-rendered-cell { background: #191a1e; border-color: #292c34; }
     .cell.md-rendered-cell.active-cell { border-color: var(--border-focus); }
+    .cell.sql-cell { border-color: #364f5e; }
+    .cell.sql-cell.active-cell { border-color: #4ea1c9; box-shadow: 0 0 0 1px rgba(78, 161, 201, 0.28); }
+    .cell.queued-cell { border-color: #5b7999; box-shadow: 0 0 0 1px rgba(91, 121, 153, 0.3); }
+    .sql-badge {
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 4px;
+      background: #1b3444;
+      color: #7cd3f7;
+      border: 1px solid #2d5c78;
+    }
+    .sql-var-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 0.74rem;
+      color: var(--text-muted);
+    }
+    .sql-var-input {
+      width: 96px;
+      background: #16181d;
+      border: 1px solid #354756;
+      color: #9ad8f4;
+      border-radius: 4px;
+      padding: 2px 6px;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+    }
+    .sql-var-input:focus { outline: none; border-color: #5eaad1; }
+    .queue-badge {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(53, 86, 115, 0.35);
+      border: 1px solid #4e779c;
+      color: #b7d7f5;
+    }
+    .file-pill-dirty { color: #f0c46c !important; border-color: rgba(181, 132, 40, 0.55) !important; }
+    .df-grid-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 6px;
+      padding: 6px 8px;
+      background: #181a20;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.78rem;
+    }
+    .df-grid-controls-left, .df-grid-controls-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .df-search-input {
+      background: #121317;
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      padding: 4px 8px;
+      border-radius: 5px;
+      font-family: var(--font-ui);
+      font-size: 0.78rem;
+      min-width: 190px;
+    }
+    .df-search-input:focus { outline: none; border-color: var(--border-focus); }
+    .df-page-select {
+      background: #121317;
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      padding: 3px 6px;
+      border-radius: 5px;
+      font-size: 0.76rem;
+    }
+    .df-grid-controls button { padding: 3px 8px; font-size: 0.75rem; }
+    table.df-table th.sortable { cursor: pointer; user-select: none; }
+    table.df-table th.sortable:hover { background: #292c35; }
+    .sort-arrow { margin-left: 4px; color: #7ec8e8; font-size: 0.72rem; }
+    .profile-panel {
+      margin-top: 8px;
+      border: 1px solid #354252;
+      border-radius: 6px;
+      background: #15171c;
+      padding: 8px 10px;
+    }
+    .profile-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      font-size: 0.79rem;
+      color: #b5cadb;
+    }
+    .null-bar-bg {
+      display: inline-block;
+      width: 44px;
+      height: 6px;
+      background: #272b34;
+      border-radius: 3px;
+      vertical-align: middle;
+      margin-right: 5px;
+      overflow: hidden;
+    }
+    .null-bar-fill {
+      display: block;
+      height: 100%;
+      background: #d97757;
+    }
+    .lazy-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .lazy-actions button { padding: 4px 10px; font-size: 0.77rem; }
+    .lazy-plan-box {
+      margin-top: 8px;
+      max-height: 260px;
+      overflow: auto;
+    }
+    .rich-img-card {
+      background: #141518;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .rich-img-host {
+      overflow-x: auto;
+      text-align: center;
+      background: #0f1014;
+      border-radius: 6px;
+      padding: 8px;
+    }
+    .rich-img-host img {
+      max-width: 100%;
+      height: auto;
+      border-radius: 4px;
+    }
+    .rich-svg-host {
+      overflow-x: auto;
+      background: #ffffff;
+      color: #111;
+      border-radius: 6px;
+      padding: 10px;
+      text-align: center;
+    }
+    .rich-svg-host svg { max-width: 100%; height: auto; }
+    .live-stream-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.84rem;
+      color: var(--text-main);
+      cursor: pointer;
+    }
+    .checkbox-row input { width: 15px; height: 15px; accent-color: var(--accent-hover); }
     .cell.running-cell {
       border-color: var(--warning) !important;
       box-shadow: 0 0 0 1px rgba(181, 132, 40, 0.35);
@@ -642,6 +811,8 @@
           <span class="status-dot"></span>
           <span id="kernelStatusText">พร้อมทำงาน</span>
         </span>
+        <span id="fileStatusPill" class="pill" title="ไฟล์ Notebook ปัจจุบัน (กด Ctrl+S เพื่อบันทึก)">📄 Untitled</span>
+        <span id="queuePill" class="pill" style="display:none;">📋 คิวรัน: <span id="queueCountText">0</span></span>
       </div>
       <div class="metrics-bar">
         <span class="pill" id="cpuMetric">CPU: --</span>
@@ -653,17 +824,21 @@
     <div class="topbar-row">
       <div class="toolbar">
         <button onclick="addCell('', 'code')">+ Code</button>
+        <button onclick="addCell('', 'sql')" title="เพิ่ม SQL Cell ที่คิวรี DataFrame/LazyFrame ด้วย Polars SQLContext">+ SQL</button>
         <button onclick="addCell('', 'markdown')">+ Markdown</button>
         <button class="primary" id="btnRunAll" onclick="runAllCells()">▶ Run All</button>
+        <button id="btnRestartRunAll" onclick="restartAndRunAll()" title="รีเซ็ต Kernel แล้วรันทุก Cell ใหม่ตั้งแต่ต้น">↻▶ Restart &amp; Run All</button>
         <button class="warn" id="btnStop" onclick="interruptKernel()" disabled>⏹ Stop</button>
         <button onclick="clearAllOutputs()" title="ล้างเฉพาะผลลัพธ์ของทุก Cell (เก็บโค้ดและตัวแปรไว้)">🧹 Clear Outputs</button>
         <button onclick="formatActiveCell()" title="จัดรูปแบบโค้ด PEP8 (Alt + F)">✨ Format (Alt+F)</button>
         <span class="divider"></span>
-        <button class="subtle-highlight" onclick="openLoaderModal()">📥 โหลดไฟล์ข้อมูล (CSV / XLSX / Parquet / SHP)</button>
+        <button class="subtle-highlight" onclick="openLoaderModal()">📥 โหลดไฟล์ข้อมูล</button>
         <span class="divider"></span>
-        <button onclick="saveIpynb()">💾 Save .ipynb</button>
+        <button class="success-btn" onclick="saveCurrentNotebook(false)" title="บันทึกทับไฟล์เดิมทันที (Ctrl + S)">💾 Save</button>
+        <button onclick="saveIpynb(true)" title="บันทึกเป็นไฟล์ .ipynb ใหม่ (Ctrl + Shift + S)">Save As .ipynb</button>
+        <button onclick="openReportModal()" title="ส่งออกเป็นไฟล์รายงาน Standalone HTML (ซ่อนโค้ด / พิมพ์เป็น PDF ได้)">📄 Export Report</button>
         <button onclick="exportPyScript()">🐍 Export .py</button>
-        <button onclick="document.getElementById('nbFileInput').click()">📂 Open (.ipynb/.json/.py)</button>
+        <button onclick="openNotebookSmart()">📂 Open</button>
         <input id="nbFileInput" type="file" accept=".ipynb,.json,.py" style="display:none" onchange="loadNotebookFile(event)" />
       </div>
       <div class="toolbar">
@@ -678,6 +853,7 @@
       <div id="notebookCells" style="display:flex;flex-direction:column;gap:16px;"></div>
       <div class="footer-add">
         <button onclick="addCell('', 'code')">+ เพิ่ม Code Cell</button>
+        <button onclick="addCell('', 'sql')">+ เพิ่ม SQL Cell</button>
         <button onclick="addCell('', 'markdown')">+ เพิ่ม Markdown Cell</button>
       </div>
     </section>
@@ -790,6 +966,44 @@
     </div>
   </div>
 
+  <!-- Modal 3: Export Standalone HTML Report -->
+  <div id="reportModal" class="modal-backdrop" onclick="if(event.target===this)closeReportModal()">
+    <div class="modal" style="max-width: 540px;">
+      <div class="modal-header">
+        <h3>📄 ส่งออกรายงาน Standalone HTML Report (เปิดดู / พิมพ์ PDF ออฟไลน์)</h3>
+        <button onclick="closeReportModal()">✕ ปิด</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label>หัวเรื่องรายงาน (Report Title)</label>
+          <input id="reportTitleInput" type="text" value="รายงานการวิเคราะห์ข้อมูล — Polars ETL Notebook" />
+        </div>
+        <div class="form-field">
+          <label>ธีมสีของรายงาน</label>
+          <select id="reportThemeSelect">
+            <option value="light">Light Theme (อ่านง่าย เหมาะสำหรับส่งผู้บริหาร / พิมพ์เป็น PDF)</option>
+            <option value="dark">Dark Theme (โทนสีเดียวกับหน้าจอ Notebook)</option>
+          </select>
+        </div>
+        <label class="checkbox-row">
+          <input id="reportIncludeCode" type="checkbox" />
+          <span>แสดงช่องโค้ด Python / SQL ในรายงานด้วย</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="reportIncludeStreams" type="checkbox" checked />
+          <span>รวมข้อความจาก print() และผลลัพธ์ข้อความ (stdout)</span>
+        </label>
+        <div style="font-size:0.78rem;color:var(--text-muted);line-height:1.5;">
+          รายงานจะรวม Markdown, ตารางข้อมูล, รูปภาพ PNG/SVG, กราฟ Interactive (Vega-Lite) และแผนที่ (Leaflet) ไว้ในไฟล์ <code>.html</code> เดียว เปิดได้ทันทีโดยไม่ต้องติดตั้งโปรแกรมเพิ่ม
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px;border-top:1px solid var(--border);">
+          <button onclick="closeReportModal()">ยกเลิก</button>
+          <button class="primary" onclick="exportNotebookReportHtml()">⬇ สร้างและบันทึกรายงาน (.html)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toastNotice" class="toast-notice"></div>
 
   <script>
@@ -802,6 +1016,7 @@
       "#14b8a6", "#f43f5e", "#84cc16", "#6366f1", "#fb923c", "#2dd4bf"
     ];
     let vendorCache = null;
+    let vegaVendorCache = null;
     let cells = [];
     let activeCellId = null;
     let isBusy = false;
@@ -815,8 +1030,13 @@
     let toastTimer = null;
     let lastKernelMetrics = { cpu: 0, ramBytes: 0, alive: false };
 
+    let executionQueue = [];
+    let isQueueDraining = false;
+
     let lastSaveDir = null;
     let currentNotebookStem = null;
+    let currentNotebookPath = null;
+    let isDirty = false;
     let isSavingFile = false;
 
     const DEFAULT_CELLS = [
@@ -1062,8 +1282,9 @@
 
     function setBusyState(busy, statusText, pillState = "") {
       isBusy = busy;
-      document.getElementById("btnStop").disabled = !busy;
-      document.getElementById("btnRunAll").disabled = busy;
+      document.getElementById("btnStop").disabled = !busy && executionQueue.length === 0;
+      const btnRestart = document.getElementById("btnRestartRunAll");
+      if (btnRestart) btnRestart.disabled = busy;
       const pill = document.getElementById("kernelPill");
       const label = document.getElementById("kernelStatusText");
       const cls = busy ? "busy" : pillState;
@@ -1099,10 +1320,57 @@
       saveDraftToLocal();
     }
 
-    function saveDraftToLocal() {
+    function updateFileStatusUI() {
+      const pill = document.getElementById("fileStatusPill");
+      const displayName = currentNotebookPath
+        ? currentNotebookPath.split(/[\\/]/).pop()
+        : (currentNotebookStem ? `${currentNotebookStem}.ipynb` : "Untitled");
+      const dirtyMark = isDirty ? " ●" : "";
+      if (pill) {
+        pill.textContent = `📄 ${displayName}${dirtyMark}`;
+        pill.title = currentNotebookPath
+          ? `${currentNotebookPath} (กด Ctrl+S เพื่อบันทึกทับ)`
+          : "ยังไม่ได้บันทึกเป็นไฟล์ (กด Ctrl+S เพื่อบันทึก)";
+        pill.classList.toggle("file-pill-dirty", isDirty);
+      }
+      document.title = `${isDirty ? "● " : ""}${displayName} — Polars ETL Notebook`;
+    }
+
+    function markDirty(dirty = true) {
+      isDirty = Boolean(dirty);
+      updateFileStatusUI();
+    }
+
+    function updateQueueUI() {
+      const pill = document.getElementById("queuePill");
+      const txt = document.getElementById("queueCountText");
+      if (pill && txt) {
+        txt.textContent = String(executionQueue.length);
+        pill.style.display = executionQueue.length > 0 ? "inline-flex" : "none";
+      }
+      cells.forEach((c) => {
+        const dom = document.getElementById(c.id);
+        if (!dom) return;
+        const qPos = executionQueue.indexOf(c.id);
+        dom.classList.toggle("queued-cell", qPos !== -1);
+        const qBadge = dom.querySelector(".queue-badge");
+        if (qBadge) {
+          if (qPos !== -1) {
+            qBadge.textContent = `คิว #${qPos + 1}`;
+            qBadge.style.display = "inline-block";
+          } else {
+            qBadge.style.display = "none";
+          }
+        }
+      });
+    }
+
+    function saveDraftToLocal(markAsDirty = true) {
+      if (markAsDirty) markDirty(true);
       try {
         const data = cells.map((c) => ({
           type: c.type || "code",
+          sqlVar: c.sqlVar || "sql_df",
           rendered: Boolean(c.rendered),
           code: getCellCode(c)
         }));
@@ -1145,6 +1413,9 @@
       if (!cell || cell.type === newType) return;
       cell.code = getCellCode(cell);
       cell.type = newType;
+      if (newType === "sql" && !cell.sqlVar) {
+        cell.sqlVar = "sql_df";
+      }
       if (newType === "markdown") {
         cell.lastResponse = null;
         cell.execCount = null;
@@ -1163,7 +1434,7 @@
 
     function clearCellOutput(id) {
       const cell = cells.find((c) => c.id === id);
-      if (!cell || cell.type === "markdown") return;
+      if (!cell || cell.type === "markdown" || cell.type === "sql") return;
       cell.lastResponse = null;
       cell.elapsedMs = null;
       cell.execCount = null;
@@ -1402,7 +1673,7 @@
         fetch("/api/complete", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code, line: cur.line, ch: cur.ch })
+          body: JSON.stringify({ code, line: cur.line, ch: cur.ch, cell_type: cellObj.type || "code" })
         })
           .then((r) => r.json())
           .then((data) => {
@@ -1485,6 +1756,13 @@
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyF") {
         e.preventDefault();
         formatActiveCell();
+      } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyS") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          saveIpynb(true);
+        } else {
+          saveCurrentNotebook(false);
+        }
       }
     });
 
@@ -1552,23 +1830,133 @@
       }
     }
 
+    function copyTextToClipboard(text, okMsg = "คัดลอกลงคลิปบอร์ดแล้ว") {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(okMsg)).catch(() => {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+          showToast(okMsg);
+        });
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+        showToast(okMsg);
+      }
+    }
+
+    function buildMarkdownTable(columns, rows) {
+      const escCell = (v) => (v === null || v === undefined ? "" : String(typeof v === "object" ? JSON.stringify(v) : v).replace(/\|/g, "\\|").replace(/\n/g, " "));
+      const header = "| " + columns.map(escCell).join(" | ") + " |";
+      const sep = "| " + columns.map(() => "---").join(" | ") + " |";
+      const body = rows.map((r) => "| " + r.map(escCell).join(" | ") + " |").join("\n");
+      return header + "\n" + sep + (body ? "\n" + body : "");
+    }
+
+    function renderProfileTableNode(profData, onClose) {
+      const panel = document.createElement("div");
+      panel.className = "profile-panel";
+
+      const hdr = document.createElement("div");
+      hdr.className = "profile-header";
+      const [rCnt, cCnt] = profData.shape || [0, 0];
+      const title = document.createElement("span");
+      title.textContent = `📊 DataFrame Profile — ${rCnt.toLocaleString()} แถว × ${cCnt.toLocaleString()} คอลัมน์ · RAM: ${profData.memory_human || "-"}`;
+      const btnClose = document.createElement("button");
+      btnClose.textContent = "✕ ซ่อน Profile";
+      btnClose.style.padding = "2px 8px";
+      btnClose.style.fontSize = "0.73rem";
+      btnClose.onclick = onClose;
+      hdr.append(title, btnClose);
+      panel.appendChild(hdr);
+
+      const wrap = document.createElement("div");
+      wrap.className = "table-wrap";
+      wrap.style.maxHeight = "300px";
+
+      const tbl = document.createElement("table");
+      tbl.className = "df-table";
+      tbl.innerHTML = `<thead><tr>
+        <th>คอลัมน์</th><th>ชนิดข้อมูล</th><th class="num-cell">Non-Null</th>
+        <th>Null (%)</th><th class="num-cell">Unique</th><th class="num-cell">Min</th>
+        <th class="num-cell">Mean</th><th class="num-cell">Median</th><th class="num-cell">Max</th>
+        <th>ตัวอย่างค่า</th>
+      </tr></thead>`;
+      const tb = document.createElement("tbody");
+      (profData.profiles || []).forEach((p) => {
+        const tr = document.createElement("tr");
+        const fmt = (v) => (v === null || v === undefined ? '<span class="null-badge">-</span>' : escapeHtml(String(v)));
+        const pct = Math.min(100, Math.max(0, Number(p.null_pct || 0)));
+        tr.innerHTML = `
+          <td><strong>${escapeHtml(p.column)}</strong></td>
+          <td style="font-family:var(--font-mono);color:var(--dtype-color);">${escapeHtml(p.dtype)}</td>
+          <td class="num-cell">${Number(p.count || 0).toLocaleString()}</td>
+          <td><span class="null-bar-bg"><span class="null-bar-fill" style="width:${pct}%"></span></span>${p.null_count.toLocaleString()} (${pct.toFixed(1)}%)</td>
+          <td class="num-cell">${p.n_unique != null ? Number(p.n_unique).toLocaleString() : "-"}</td>
+          <td class="num-cell">${fmt(p.min)}</td>
+          <td class="num-cell">${fmt(p.mean)}</td>
+          <td class="num-cell">${fmt(p.median)}</td>
+          <td class="num-cell">${fmt(p.max)}</td>
+          <td>${fmt(p.sample)}</td>
+        `;
+        tb.appendChild(tr);
+      });
+      tbl.appendChild(tb);
+      wrap.appendChild(tbl);
+      panel.appendChild(wrap);
+      return panel;
+    }
+
     function renderDataFrameTable(result) {
       const container = document.createElement("div");
+      const [initRowsCount, initColsCount] = result.shape || [(result.rows || []).length, (result.columns || []).length];
+      const engineName = result.engine || "Polars DataFrame";
+      const srcVar = result.source_var || "__last_df__";
+      const initialRows = Array.isArray(result.rows) ? result.rows : [];
+
+      const state = {
+        columns: Array.isArray(result.columns) ? result.columns : [],
+        dtypes: Array.isArray(result.dtypes) ? result.dtypes : [],
+        rows: initialRows,
+        totalRows: initRowsCount,
+        filteredRows: initRowsCount,
+        totalCols: initColsCount,
+        offset: 0,
+        limit: Number(result.preview_limit) || 100,
+        sortCol: null,
+        sortDesc: false,
+        search: "",
+        localFallback: Boolean(result._from_saved_ipynb)
+      };
+
       const bar = document.createElement("div");
       bar.className = "df-toolbar";
-      const [rowsCount, colsCount] = result.shape;
-      const engineName = result.engine || "Polars DataFrame";
-      let label = `${engineName} — ${rowsCount.toLocaleString()} แถว × ${colsCount.toLocaleString()} คอลัมน์`;
-      if (result.truncated) label += ` (แสดงตัวอย่าง ${result.preview_limit} แถวแรก)`;
       const titleSpan = document.createElement("span");
-      titleSpan.textContent = label;
 
       const exportGroup = document.createElement("div");
       exportGroup.className = "df-export-btns";
-      const srcVar = result.source_var || "__last_df__";
+
+      const btnProfile = document.createElement("button");
+      btnProfile.textContent = "📊 Profile";
+      btnProfile.title = "สรุปค่าสถิติ, % Null และจำนวน Unique ของทุกคอลัมน์";
+
+      const btnCopyMd = document.createElement("button");
+      btnCopyMd.textContent = "📋 Copy MD";
+      btnCopyMd.title = "คัดลอกตารางหน้าที่แสดงเป็น Markdown Table";
+      btnCopyMd.onclick = () => copyTextToClipboard(buildMarkdownTable(state.columns, state.rows), "📋 คัดลอกตาราง Markdown แล้ว");
+
+      exportGroup.append(btnProfile, btnCopyMd);
+
       [
-        { fmt: "csv", label: "⬇ CSV (Excel UTF-8)" },
-        { fmt: "xlsx", label: "⬇ Excel (.xlsx)" },
+        { fmt: "csv", label: "⬇ CSV" },
+        { fmt: "xlsx", label: "⬇ Excel" },
         { fmt: "parquet", label: "⬇ Parquet" }
       ].forEach((item) => {
         const btn = document.createElement("button");
@@ -1580,6 +1968,58 @@
       bar.append(titleSpan, exportGroup);
       container.appendChild(bar);
 
+      // Interactive Grid Controls Bar
+      const controls = document.createElement("div");
+      controls.className = "df-grid-controls";
+
+      const ctrlLeft = document.createElement("div");
+      ctrlLeft.className = "df-grid-controls-left";
+
+      const searchInput = document.createElement("input");
+      searchInput.type = "text";
+      searchInput.className = "df-search-input";
+      searchInput.placeholder = "🔍 ค้นหาคำในทุกคอลัมน์...";
+
+      const btnClearSearch = document.createElement("button");
+      btnClearSearch.textContent = "✕";
+      btnClearSearch.title = "ล้างคำค้นหา";
+      btnClearSearch.style.display = "none";
+
+      ctrlLeft.append(searchInput, btnClearSearch);
+
+      const ctrlRight = document.createElement("div");
+      ctrlRight.className = "df-grid-controls-right";
+
+      const pageSizeSel = document.createElement("select");
+      pageSizeSel.className = "df-page-select";
+      [50, 100, 250].forEach((n) => {
+        const opt = document.createElement("option");
+        opt.value = String(n);
+        opt.textContent = `${n} แถว/หน้า`;
+        if (n === state.limit) opt.selected = true;
+        pageSizeSel.appendChild(opt);
+      });
+
+      const btnPrev = document.createElement("button");
+      btnPrev.textContent = "◀";
+      btnPrev.title = "หน้าก่อนหน้า";
+
+      const pageInfo = document.createElement("span");
+      pageInfo.style.fontFamily = "var(--font-mono)";
+      pageInfo.style.fontSize = "0.75rem";
+      pageInfo.style.color = "var(--text-muted)";
+
+      const btnNext = document.createElement("button");
+      btnNext.textContent = "▶";
+      btnNext.title = "หน้าถัดไป";
+
+      ctrlRight.append(pageSizeSel, btnPrev, pageInfo, btnNext);
+      controls.append(ctrlLeft, ctrlRight);
+      container.appendChild(controls);
+
+      const profileHost = document.createElement("div");
+      container.appendChild(profileHost);
+
       const wrap = document.createElement("div");
       wrap.className = "table-wrap";
       wrap.style.marginTop = "6px";
@@ -1587,57 +2027,249 @@
       const table = document.createElement("table");
       table.className = "df-table";
       const thead = document.createElement("thead");
-      const headRow = document.createElement("tr");
-
-      const thIdx = document.createElement("th");
-      thIdx.className = "row-idx";
-      thIdx.textContent = "#";
-      headRow.appendChild(thIdx);
-
-      const numericCols = result.dtypes.map(isNumericDtype);
-      result.columns.forEach((col, i) => {
-        const th = document.createElement("th");
-        const nameSpan = document.createElement("span");
-        nameSpan.className = "col-name";
-        nameSpan.textContent = col;
-        const dtypeSpan = document.createElement("span");
-        dtypeSpan.className = "col-dtype";
-        dtypeSpan.textContent = result.dtypes[i] || "";
-        th.append(nameSpan, dtypeSpan);
-        headRow.appendChild(th);
-      });
-      thead.appendChild(headRow);
-      table.appendChild(thead);
-
       const tbody = document.createElement("tbody");
-      result.rows.forEach((row, rIdx) => {
-        const tr = document.createElement("tr");
-        const tdIdx = document.createElement("td");
-        tdIdx.className = "row-idx";
-        tdIdx.textContent = rIdx;
-        tr.appendChild(tdIdx);
-
-        row.forEach((val, cIdx) => {
-          const td = document.createElement("td");
-          if (numericCols[cIdx]) td.classList.add("num-cell");
-          if (val === null || val === undefined) {
-            const nullSpan = document.createElement("span");
-            nullSpan.className = "null-badge";
-            nullSpan.textContent = "null";
-            td.appendChild(nullSpan);
-          } else if (typeof val === "object") {
-            td.textContent = JSON.stringify(val);
-          } else {
-            td.textContent = String(val);
-          }
-          tr.appendChild(td);
-        });
-        tbody.appendChild(tr);
-      });
-
-      table.appendChild(tbody);
+      table.append(thead, tbody);
       wrap.appendChild(table);
       container.appendChild(wrap);
+
+      function applyLocalQuery() {
+        let rowsCopy = initialRows.slice();
+        const q = state.search.trim().toLowerCase();
+        if (q) {
+          rowsCopy = rowsCopy.filter((r) =>
+            r.some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(q))
+          );
+        }
+        if (state.sortCol) {
+          const ci = state.columns.indexOf(state.sortCol);
+          if (ci !== -1) {
+            const isNum = isNumericDtype(state.dtypes[ci]);
+            rowsCopy.sort((a, b) => {
+              const va = a[ci], vb = b[ci];
+              if (va === null || va === undefined) return 1;
+              if (vb === null || vb === undefined) return -1;
+              let cmp = 0;
+              if (isNum) cmp = Number(va) - Number(vb);
+              else cmp = String(va).localeCompare(String(vb), "th");
+              return state.sortDesc ? -cmp : cmp;
+            });
+          }
+        }
+        state.filteredRows = rowsCopy.length;
+        if (state.offset >= state.filteredRows) state.offset = 0;
+        state.rows = rowsCopy.slice(state.offset, state.offset + state.limit);
+        paintTable();
+      }
+
+      async function fetchServerPage() {
+        if (state.localFallback) {
+          applyLocalQuery();
+          return;
+        }
+        if (isBusy) {
+          showToast("⏳ รอให้ Kernel ทำงานเสร็จก่อนเพื่อเรียง/ค้นหาตาราง");
+          return;
+        }
+        pageInfo.textContent = "กำลังโหลด...";
+        try {
+          const res = await fetch("/api/table/query", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              var_name: srcVar,
+              offset: state.offset,
+              limit: state.limit,
+              sort_col: state.sortCol,
+              sort_desc: state.sortDesc,
+              search: state.search || null
+            })
+          });
+          const data = await res.json();
+          if (!data.ok) {
+            state.localFallback = true;
+            applyLocalQuery();
+            return;
+          }
+          state.columns = data.columns;
+          state.dtypes = data.dtypes;
+          state.rows = data.rows;
+          state.totalRows = data.total_rows;
+          state.filteredRows = data.filtered_rows;
+          state.totalCols = data.total_cols;
+          state.offset = data.offset;
+          state.limit = data.limit;
+          paintTable();
+        } catch (_) {
+          state.localFallback = true;
+          applyLocalQuery();
+        }
+      }
+
+      function paintTable() {
+        const startRow = state.filteredRows === 0 ? 0 : state.offset + 1;
+        const endRow = Math.min(state.offset + state.rows.length, state.filteredRows);
+        let label = `${engineName} — ${state.totalRows.toLocaleString()} แถว × ${state.totalCols.toLocaleString()} คอลัมน์`;
+        if (state.search.trim()) {
+          label += ` · ตรงคำค้น ${state.filteredRows.toLocaleString()} แถว`;
+        }
+        if (state.localFallback && state.totalRows > initialRows.length) {
+          label += ` (โหมดออฟไลน์: เฉพาะ ${initialRows.length} แถวตัวอย่าง)`;
+        }
+        titleSpan.textContent = label;
+        pageInfo.textContent = state.filteredRows === 0
+          ? "0 / 0"
+          : `${startRow.toLocaleString()}–${endRow.toLocaleString()} / ${state.filteredRows.toLocaleString()}`;
+        btnPrev.disabled = state.offset <= 0;
+        btnNext.disabled = endRow >= state.filteredRows;
+        btnClearSearch.style.display = state.search ? "inline-block" : "none";
+
+        thead.innerHTML = "";
+        const headRow = document.createElement("tr");
+        const thIdx = document.createElement("th");
+        thIdx.className = "row-idx";
+        thIdx.textContent = "#";
+        headRow.appendChild(thIdx);
+
+        const numericCols = state.dtypes.map(isNumericDtype);
+        state.columns.forEach((col, i) => {
+          const th = document.createElement("th");
+          th.className = "sortable";
+          th.title = `คลิกเพื่อเรียงลำดับคอลัมน์ "${col}"`;
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "col-name";
+          nameSpan.textContent = col;
+          if (state.sortCol === col) {
+            const arrow = document.createElement("span");
+            arrow.className = "sort-arrow";
+            arrow.textContent = state.sortDesc ? "▼" : "▲";
+            nameSpan.appendChild(arrow);
+          }
+          const dtypeSpan = document.createElement("span");
+          dtypeSpan.className = "col-dtype";
+          dtypeSpan.textContent = state.dtypes[i] || "";
+          th.append(nameSpan, dtypeSpan);
+          th.onclick = () => {
+            if (state.sortCol !== col) {
+              state.sortCol = col;
+              state.sortDesc = false;
+            } else if (!state.sortDesc) {
+              state.sortDesc = true;
+            } else {
+              state.sortCol = null;
+              state.sortDesc = false;
+            }
+            state.offset = 0;
+            fetchServerPage();
+          };
+          headRow.appendChild(th);
+        });
+        thead.appendChild(headRow);
+
+        tbody.innerHTML = "";
+        if (state.rows.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = state.columns.length + 1;
+          td.style.textAlign = "center";
+          td.style.color = "var(--text-muted)";
+          td.style.padding = "14px";
+          td.textContent = "ไม่พบแถวข้อมูลที่ตรงเงื่อนไข";
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+
+        state.rows.forEach((row, rIdx) => {
+          const tr = document.createElement("tr");
+          const tdIdx = document.createElement("td");
+          tdIdx.className = "row-idx";
+          tdIdx.textContent = state.offset + rIdx;
+          tr.appendChild(tdIdx);
+
+          row.forEach((val, cIdx) => {
+            const td = document.createElement("td");
+            if (numericCols[cIdx]) td.classList.add("num-cell");
+            if (val === null || val === undefined) {
+              const nullSpan = document.createElement("span");
+              nullSpan.className = "null-badge";
+              nullSpan.textContent = "null";
+              td.appendChild(nullSpan);
+            } else if (typeof val === "object") {
+              td.textContent = JSON.stringify(val);
+            } else {
+              td.textContent = String(val);
+            }
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+      }
+
+      let searchTimer = null;
+      searchInput.oninput = () => {
+        state.search = searchInput.value;
+        state.offset = 0;
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(fetchServerPage, 280);
+      };
+      btnClearSearch.onclick = () => {
+        searchInput.value = "";
+        state.search = "";
+        state.offset = 0;
+        fetchServerPage();
+      };
+      pageSizeSel.onchange = () => {
+        state.limit = Number(pageSizeSel.value) || 100;
+        state.offset = 0;
+        fetchServerPage();
+      };
+      btnPrev.onclick = () => {
+        state.offset = Math.max(0, state.offset - state.limit);
+        fetchServerPage();
+      };
+      btnNext.onclick = () => {
+        if (state.offset + state.limit < state.filteredRows) {
+          state.offset += state.limit;
+          fetchServerPage();
+        }
+      };
+
+      let profileLoaded = false;
+      btnProfile.onclick = async () => {
+        if (profileLoaded) {
+          profileHost.innerHTML = "";
+          profileLoaded = false;
+          return;
+        }
+        if (notifyBusyIfNeeded()) return;
+        btnProfile.disabled = true;
+        btnProfile.textContent = "⏳ Profile...";
+        try {
+          const res = await fetch("/api/table/profile", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ var_name: srcVar })
+          });
+          const data = await res.json();
+          if (!data.ok) {
+            showToast("⚠️ " + (data.error || "ไม่สามารถสร้าง Profile ได้"));
+            return;
+          }
+          profileHost.innerHTML = "";
+          profileHost.appendChild(renderProfileTableNode(data, () => {
+            profileHost.innerHTML = "";
+            profileLoaded = false;
+          }));
+          profileLoaded = true;
+        } catch (err) {
+          showToast("⚠️ โหลด Profile ล้มเหลว: " + err.message);
+        } finally {
+          btnProfile.disabled = false;
+          btnProfile.textContent = "📊 Profile";
+        }
+      };
+
+      paintTable();
       return container;
     }
 
@@ -1647,6 +2279,79 @@
       warn.className = "lazy-warning";
       warn.textContent = "⚠️ " + result.warning;
       container.appendChild(warn);
+
+      const actionBar = document.createElement("div");
+      actionBar.className = "lazy-actions";
+
+      const previewHost = document.createElement("div");
+      const planHost = document.createElement("div");
+
+      const btnPreview = document.createElement("button");
+      btnPreview.className = "primary";
+      btnPreview.textContent = "👁 Preview 100 แถว (.head(100).collect())";
+      btnPreview.onclick = async () => {
+        if (notifyBusyIfNeeded()) return;
+        btnPreview.disabled = true;
+        btnPreview.textContent = "⏳ กำลัง Collect ตัวอย่าง...";
+        try {
+          const res = await fetch("/api/table/query", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              var_name: result.source_var || "__last_lazy__",
+              offset: 0,
+              limit: 100
+            })
+          });
+          const data = await res.json();
+          if (!data.ok) {
+            showToast("⚠️ " + (data.error || "Preview ไม่สำเร็จ"));
+            return;
+          }
+          previewHost.innerHTML = "";
+          previewHost.style.marginTop = "8px";
+          previewHost.appendChild(renderDataFrameTable({
+            kind: "dataframe",
+            engine: data.engine,
+            shape: [data.total_rows, data.total_cols],
+            columns: data.columns,
+            dtypes: data.dtypes,
+            rows: data.rows,
+            truncated: data.total_rows > data.limit,
+            preview_limit: data.limit,
+            source_var: data.source_var
+          }));
+        } catch (err) {
+          showToast("⚠️ Preview ไม่สำเร็จ: " + err.message);
+        } finally {
+          btnPreview.disabled = false;
+          btnPreview.textContent = "👁 Preview 100 แถว (.head(100).collect())";
+        }
+      };
+      actionBar.appendChild(btnPreview);
+
+      if (result.plan) {
+        let planOpen = false;
+        const btnPlan = document.createElement("button");
+        btnPlan.textContent = "🔍 ดู Optimized Query Plan";
+        btnPlan.onclick = () => {
+          planOpen = !planOpen;
+          if (planOpen) {
+            planHost.innerHTML = "";
+            const pre = document.createElement("pre");
+            pre.className = "stream-box lazy-plan-box";
+            pre.textContent = result.plan;
+            planHost.appendChild(pre);
+            btnPlan.textContent = "✕ ซ่อน Query Plan";
+          } else {
+            planHost.innerHTML = "";
+            btnPlan.textContent = "🔍 ดู Optimized Query Plan";
+          }
+        };
+        actionBar.appendChild(btnPlan);
+      }
+
+      container.append(actionBar, planHost, previewHost);
 
       const wrap = document.createElement("div");
       wrap.className = "table-wrap";
@@ -1665,7 +2370,7 @@
       table.appendChild(thead);
 
       const tbody = document.createElement("tbody");
-      result.columns.forEach((col, idx) => {
+      (result.columns || []).forEach((col, idx) => {
         const tr = document.createElement("tr");
         const tdIdx = document.createElement("td");
         tdIdx.className = "row-idx";
@@ -1675,7 +2380,7 @@
         const tdType = document.createElement("td");
         tdType.style.fontFamily = "var(--font-mono)";
         tdType.style.color = "var(--dtype-color)";
-        tdType.textContent = result.dtypes[idx] || "";
+        tdType.textContent = (result.dtypes || [])[idx] || "";
         tr.append(tdIdx, tdCol, tdType);
         tbody.appendChild(tr);
       });
@@ -1683,6 +2388,59 @@
       wrap.appendChild(table);
       container.appendChild(wrap);
       return container;
+    }
+
+    function renderImageOutput(item) {
+      const card = document.createElement("div");
+      card.className = "rich-img-card";
+      const mime = item.mime || "image/png";
+      const ext = mime.includes("jpeg") ? "jpg" : (mime.includes("webp") ? "webp" : "png");
+      const dataUrl = `data:${mime};base64,${item.data || ""}`;
+
+      const bar = document.createElement("div");
+      bar.className = "viz-toolbar";
+      const title = document.createElement("span");
+      title.textContent = `🖼 รูปภาพ (${mime})`;
+      const btnDl = document.createElement("button");
+      btnDl.textContent = `⬇ บันทึกรูป (.${ext})`;
+      btnDl.onclick = () => {
+        const a = document.createElement("a");
+        a.href = dataUrl;
+        a.download = `figure-${Date.now()}.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      };
+      bar.append(title, btnDl);
+
+      const host = document.createElement("div");
+      host.className = "rich-img-host";
+      const img = document.createElement("img");
+      img.src = dataUrl;
+      img.alt = "Generated Plot / Image";
+      host.appendChild(img);
+
+      card.append(bar, host);
+      return card;
+    }
+
+    function renderSvgOutput(item) {
+      const card = document.createElement("div");
+      card.className = "rich-img-card";
+      const bar = document.createElement("div");
+      bar.className = "viz-toolbar";
+      const title = document.createElement("span");
+      title.textContent = "🎨 ภาพเวกเตอร์ (SVG)";
+      const btnDl = document.createElement("button");
+      btnDl.textContent = "⬇ บันทึก (.svg)";
+      btnDl.onclick = () => downloadTextFile(`figure-${Date.now()}.svg`, item.svg || "", "image/svg+xml;charset=utf-8");
+      bar.append(title, btnDl);
+
+      const host = document.createElement("div");
+      host.className = "rich-svg-host";
+      host.innerHTML = item.svg || "";
+      card.append(bar, host);
+      return card;
     }
 
     function renderVegaLiteChart(result) {
@@ -2099,6 +2857,12 @@
       if (item.kind === "map") {
         return renderLeafletMap(item);
       }
+      if (item.kind === "image") {
+        return renderImageOutput(item);
+      }
+      if (item.kind === "svg") {
+        return renderSvgOutput(item);
+      }
       if (item.kind === "markdown") {
         const div = document.createElement("div");
         div.className = "markdown-preview rich-md-output";
@@ -2156,13 +2920,17 @@
 
     function mountCellDOM(cellObj) {
       const isMd = cellObj.type === "markdown";
+      const isSql = cellObj.type === "sql";
       const isMdRendered = isMd && cellObj.rendered;
+      const qPos = executionQueue.indexOf(cellObj.id);
 
       const wrapper = document.createElement("div");
       wrapper.className =
         "cell" +
         (cellObj.id === activeCellId ? " active-cell" : "") +
         (isMdRendered ? " md-rendered-cell" : "") +
+        (isSql ? " sql-cell" : "") +
+        (qPos !== -1 ? " queued-cell" : "") +
         (cellObj.id === runningCellId ? " running-cell" : "");
       wrapper.id = cellObj.id;
       wrapper.addEventListener("mousedown", () => setActiveCell(cellObj.id));
@@ -2183,18 +2951,49 @@
         execBadge.className = "exec-count";
         execBadge.textContent = cellObj.execCount ? `[${cellObj.execCount}]` : "[ ]";
         meta.appendChild(execBadge);
+        if (isSql) {
+          const sqlBadge = document.createElement("span");
+          sqlBadge.className = "sql-badge";
+          sqlBadge.textContent = "SQL";
+          meta.appendChild(sqlBadge);
+        }
       }
 
       const typeSelect = document.createElement("select");
       typeSelect.className = "cell-type-select";
       typeSelect.innerHTML = `
-        <option value="code" ${!isMd ? "selected" : ""}>Python</option>
+        <option value="code" ${!isMd && !isSql ? "selected" : ""}>Python</option>
+        <option value="sql" ${isSql ? "selected" : ""}>SQL (Polars)</option>
         <option value="markdown" ${isMd ? "selected" : ""}>Markdown</option>
       `;
       typeSelect.onchange = (e) => changeCellType(cellObj.id, e.target.value);
       meta.appendChild(typeSelect);
 
+      if (isSql) {
+        const sqlVarWrap = document.createElement("label");
+        sqlVarWrap.className = "sql-var-wrap";
+        sqlVarWrap.title = "ชื่อตัวแปร Polars DataFrame ที่จะเก็บผลลัพธ์จาก SQL นี้";
+        sqlVarWrap.innerHTML = `<span>→</span>`;
+        const sqlVarInput = document.createElement("input");
+        sqlVarInput.type = "text";
+        sqlVarInput.className = "sql-var-input";
+        sqlVarInput.value = cellObj.sqlVar || "sql_df";
+        sqlVarInput.placeholder = "sql_df";
+        sqlVarInput.oninput = () => {
+          cellObj.sqlVar = sqlVarInput.value.trim() || "sql_df";
+          saveDraftToLocal();
+        };
+        sqlVarWrap.appendChild(sqlVarInput);
+        meta.appendChild(sqlVarWrap);
+      }
+
       if (!isMd) {
+        const qBadge = document.createElement("span");
+        qBadge.className = "queue-badge";
+        qBadge.style.display = qPos !== -1 ? "inline-block" : "none";
+        if (qPos !== -1) qBadge.textContent = `คิว #${qPos + 1}`;
+        meta.appendChild(qBadge);
+
         const timingSpan = document.createElement("span");
         timingSpan.className = "exec-time";
         timingSpan.textContent = cellObj.elapsedMs != null ? `${cellObj.elapsedMs} ms` : "";
@@ -2226,15 +3025,30 @@
         btnRun.textContent = "▶ Run";
         btnRun.onclick = () => runCell(cellObj.id, false);
 
-        const btnFmt = document.createElement("button");
-        btnFmt.textContent = "✨ Format";
-        btnFmt.onclick = () => formatCellById(cellObj.id);
+        const btnAbove = document.createElement("button");
+        btnAbove.textContent = "⏫ บน";
+        btnAbove.title = "รันทุก Cell ด้านบนทั้งหมด";
+        btnAbove.onclick = () => runCellsAbove(cellObj.id);
+
+        const btnBelow = document.createElement("button");
+        btnBelow.textContent = "⏬ ล่าง";
+        btnBelow.title = "รัน Cell นี้และ Cell ด้านล่างทั้งหมด";
+        btnBelow.onclick = () => runCellsBelow(cellObj.id);
+
+        actions.append(btnRun, btnAbove, btnBelow);
+
+        if (!isSql) {
+          const btnFmt = document.createElement("button");
+          btnFmt.textContent = "✨ Format";
+          btnFmt.onclick = () => formatCellById(cellObj.id);
+          actions.appendChild(btnFmt);
+        }
 
         const btnClearOut = document.createElement("button");
-        btnClearOut.textContent = "🧹 ล้างผลลัพธ์";
+        btnClearOut.textContent = "🧹 ล้าง";
+        btnClearOut.title = "ล้างผลลัพธ์ของ Cell นี้";
         btnClearOut.onclick = () => clearCellOutput(cellObj.id);
-
-        actions.append(btnRun, btnFmt, btnClearOut);
+        actions.appendChild(btnClearOut);
       }
 
       const btnUp = document.createElement("button");
@@ -2250,6 +3064,11 @@
       btnAddCode.title = "แทรก Code Cell ด้านล่าง";
       btnAddCode.onclick = () => addCellAfter(cellObj.id, "", "code");
 
+      const btnAddSql = document.createElement("button");
+      btnAddSql.textContent = "+ SQL";
+      btnAddSql.title = "แทรก SQL Cell ด้านล่าง";
+      btnAddSql.onclick = () => addCellAfter(cellObj.id, "", "sql");
+
       const btnAddMd = document.createElement("button");
       btnAddMd.textContent = "+ MD";
       btnAddMd.title = "แทรก Markdown Cell ด้านล่าง";
@@ -2260,7 +3079,7 @@
       btnDel.textContent = "ลบ";
       btnDel.onclick = () => deleteCell(cellObj.id);
 
-      actions.append(btnUp, btnDown, btnAddCode, btnAddMd, btnDel);
+      actions.append(btnUp, btnDown, btnAddCode, btnAddSql, btnAddMd, btnDel);
       header.append(meta, actions);
       wrapper.appendChild(header);
 
@@ -2289,7 +3108,9 @@
       textarea.className = "fallback-editor";
       textarea.placeholder = isMd
         ? "# พิมพ์หัวข้อหรือคำอธิบาย Markdown ที่นี่ (กด Shift + Enter เพื่อแสดงผล)..."
-        : "# พิมพ์โค้ด Python + Polars ที่นี่ (กด Shift + Enter เพื่อรัน)...";
+        : isSql
+          ? "-- พิมพ์ SQL query บนตัวแปร DataFrame/LazyFrame ที่มีอยู่ เช่น SELECT * FROM df LIMIT 20 (Shift + Enter เพื่อรัน)"
+          : "# พิมพ์โค้ด Python + Polars ที่นี่ (กด Shift + Enter เพื่อรัน)...";
       textarea.value = cellObj.code || "";
       editorHost.appendChild(textarea);
 
@@ -2302,8 +3123,13 @@
       document.getElementById("notebookCells").appendChild(wrapper);
 
       if (HAS_CODEMIRROR) {
+        const cmMode = isMd
+          ? null
+          : isSql
+            ? (CodeMirror.modes && CodeMirror.modes.sql ? "text/x-sql" : null)
+            : { name: "python", version: 3, singleLineStringErrors: false };
         const cm = CodeMirror.fromTextArea(textarea, {
-          mode: isMd ? null : { name: "python", version: 3, singleLineStringErrors: false },
+          mode: cmMode,
           theme: "dracula",
           lineNumbers: !isMd,
           lineWrapping: isMd,
@@ -2465,6 +3291,7 @@
       const cell = {
         id: genId(),
         type: cellType,
+        sqlVar: "sql_df",
         rendered: false,
         code: initialCode,
         execCount: null,
@@ -2484,6 +3311,7 @@
       const cell = {
         id: genId(),
         type: cellType,
+        sqlVar: "sql_df",
         rendered: false,
         code: initialCode,
         execCount: null,
@@ -2534,14 +3362,18 @@
       saveDraftToLocal();
     }
 
-    async function runCell(id, moveNext = false) {
-      if (notifyBusyIfNeeded()) return false;
+    function clearExecutionQueue() {
+      executionQueue = [];
+      updateQueueUI();
+    }
+
+    async function executeCellNow(id) {
       const idx = cells.findIndex((c) => c.id === id);
       if (idx === -1) return false;
-
       const cell = cells[idx];
+
       if (cell.type === "markdown") {
-        renderMarkdownCell(id, moveNext);
+        if (!cell.rendered) renderMarkdownCell(id, false);
         return true;
       }
 
@@ -2549,6 +3381,7 @@
       cell.code = code;
 
       const dom = document.getElementById(id);
+      if (!dom) return false;
       const execBadge = dom.querySelector(".exec-count");
       const timeBadge = dom.querySelector(".exec-time");
       const outputEl = dom.querySelector(".cell-output");
@@ -2561,68 +3394,146 @@
         runBtn.disabled = true;
         runBtn.textContent = "⏳ กำลังรัน...";
       }
-      execBadge.textContent = "[*]";
-      timeBadge.textContent = "กำลังรัน 0.0s";
+      if (execBadge) execBadge.textContent = "[*]";
+      if (timeBadge) timeBadge.textContent = "กำลังรัน 0.0s";
       setBusyState(true, "กำลังประมวลผล... (0.0s)");
 
-      const prevHtml = outputEl.innerHTML;
       outputEl.innerHTML = "";
       const banner = document.createElement("div");
       banner.className = "running-banner";
+      const runTitle = cell.type === "sql" ? "กำลังประมวลผล Polars SQL..." : "กำลังประมวลผลโค้ด Python...";
       banner.innerHTML = `
         <div class="running-banner-left">
           <span class="spinner"></span>
-          <span>กำลังประมวลผลโค้ด Python...</span>
+          <span>${runTitle}</span>
           <span id="activeRunTimer" class="running-timer">0.0s</span>
           <span id="activeRunStats" class="running-stats">Kernel CPU: ${lastKernelMetrics.cpu.toFixed(1)}% · RAM: ${formatBytes(lastKernelMetrics.ramBytes)}</span>
         </div>
         <button class="warn" onclick="interruptKernel()">⏹ หยุดรัน (Stop)</button>
       `;
-      outputEl.appendChild(banner);
-      if (prevHtml) {
-        const oldWrap = document.createElement("div");
-        oldWrap.className = "old-output-dimmed";
-        oldWrap.innerHTML = prevHtml;
-        outputEl.appendChild(oldWrap);
+      const liveWrap = document.createElement("div");
+      liveWrap.className = "live-stream-wrap";
+      outputEl.append(banner, liveWrap);
+
+      let activeStdoutPre = null;
+      let activeStderrPre = null;
+
+      function appendLiveEvent(evt) {
+        if (!evt || !evt.event) return;
+        if (evt.event === "stream") {
+          const isErr = evt.stream === "stderr";
+          if (isErr) {
+            if (!activeStderrPre) {
+              activeStderrPre = document.createElement("pre");
+              activeStderrPre.className = "stream-box stream-stderr";
+              liveWrap.appendChild(activeStderrPre);
+            }
+            activeStderrPre.textContent += evt.text || "";
+          } else {
+            if (!activeStdoutPre) {
+              activeStdoutPre = document.createElement("pre");
+              activeStdoutPre.className = "stream-box";
+              liveWrap.appendChild(activeStdoutPre);
+            }
+            activeStdoutPre.textContent += evt.text || "";
+          }
+        } else if (evt.event === "display") {
+          activeStdoutPre = null;
+          activeStderrPre = null;
+          const node = renderRichItem(evt.item);
+          if (node) liveWrap.appendChild(node);
+        } else if (evt.event === "clear_output") {
+          liveWrap.innerHTML = "";
+          activeStdoutPre = null;
+          activeStderrPre = null;
+        }
       }
 
       clearInterval(runTimerInterval);
       runTimerInterval = setInterval(() => {
         const elapsedText = formatElapsedSec(performance.now() - runStartedAt);
-        timeBadge.textContent = `กำลังรัน ${elapsedText}`;
+        if (timeBadge) timeBadge.textContent = `กำลังรัน ${elapsedText}`;
         const timerEl = document.getElementById("activeRunTimer");
         if (timerEl) timerEl.textContent = elapsedText;
         document.getElementById("kernelStatusText").textContent = `กำลังประมวลผล... (${elapsedText})`;
       }, 100);
 
-      // ปล่อยให้เบราว์เซอร์ Paint Spinner บนหน้าจอก่อนเริ่มส่งคำขอ
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
       let succeeded = false;
       try {
-        const res = await fetch("/api/run", {
+        const reqBody = JSON.stringify({
+          code,
+          cell_type: cell.type || "code",
+          sql_var: cell.sqlVar || "sql_df"
+        });
+        const res = await fetch("/api/run-stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code })
+          body: reqBody
         });
-        const data = await res.json();
 
-        cell.execCount = data.execution_count || "-";
-        cell.elapsedMs = data.elapsed_ms;
-        cell.lastResponse = data;
+        let finalData = null;
+        if (res.ok && res.body && typeof res.body.getReader === "function") {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder("utf-8");
+          let buffer = "";
 
-        execBadge.textContent = `[${cell.execCount}]`;
-        timeBadge.textContent = data.elapsed_ms != null ? `${data.elapsed_ms} ms` : "";
-        renderOutputInto(outputEl, data);
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
 
-        if (Array.isArray(data.variables)) renderVariablesList(data.variables);
+            let sepIdx;
+            while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
+              const rawFrame = buffer.slice(0, sepIdx);
+              buffer = buffer.slice(sepIdx + 2);
+              const dataLines = rawFrame
+                .split("\n")
+                .filter((l) => l.startsWith("data:"))
+                .map((l) => l.slice(5).trimStart());
+              if (dataLines.length === 0) continue;
+              const rawJson = dataLines.join("\n");
+              try {
+                const evt = JSON.parse(rawJson);
+                if (evt.event === "done") {
+                  finalData = evt.payload || evt;
+                } else {
+                  appendLiveEvent(evt);
+                }
+              } catch (_) {}
+            }
+          }
+        }
 
-        succeeded = Boolean(data.ok);
+        if (!finalData) {
+          const fallbackRes = await fetch("/api/run", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: reqBody
+          });
+          finalData = await fallbackRes.json();
+        }
+
+        cell.execCount = finalData.execution_count || "-";
+        cell.elapsedMs = finalData.elapsed_ms;
+        cell.lastResponse = finalData;
+        if (finalData.sql_var && cell.type === "sql") {
+          cell.sqlVar = finalData.sql_var;
+        }
+
+        if (execBadge) execBadge.textContent = `[${cell.execCount}]`;
+        if (timeBadge) timeBadge.textContent = finalData.elapsed_ms != null ? `${finalData.elapsed_ms} ms` : "";
+        renderOutputInto(outputEl, finalData);
+
+        if (Array.isArray(finalData.variables)) renderVariablesList(finalData.variables);
+
+        succeeded = Boolean(finalData.ok);
         setBusyState(false, succeeded ? "พร้อมทำงาน" : "พบข้อผิดพลาดใน Cell", succeeded ? "" : "error");
         pollSystemMetrics();
       } catch (err) {
-        execBadge.textContent = "[!]";
-        timeBadge.textContent = "";
+        if (execBadge) execBadge.textContent = "[!]";
+        if (timeBadge) timeBadge.textContent = "";
         const errData = { error: "เชื่อมต่อ Backend ไม่สำเร็จ: " + err.message };
         cell.lastResponse = errData;
         renderOutputInto(outputEl, errData);
@@ -2637,28 +3548,97 @@
           runBtn.textContent = "▶ Run";
         }
       }
+      return succeeded;
+    }
+
+    async function drainExecutionQueue() {
+      if (isQueueDraining) return;
+      isQueueDraining = true;
+      try {
+        while (executionQueue.length > 0) {
+          const nextId = executionQueue.shift();
+          updateQueueUI();
+          const ok = await executeCellNow(nextId);
+          if (!ok && executionQueue.length > 0) {
+            const dropped = executionQueue.length;
+            clearExecutionQueue();
+            showToast(`⚠️ หยุดคิวรันอัตโนมัติเนื่องจากพบข้อผิดพลาด (ยกเลิกอีก ${dropped} Cell ในคิว)`);
+            break;
+          }
+        }
+      } finally {
+        isQueueDraining = false;
+        updateQueueUI();
+      }
+    }
+
+    function enqueueCellIds(ids) {
+      let added = 0;
+      ids.forEach((id) => {
+        if (id !== runningCellId && !executionQueue.includes(id)) {
+          executionQueue.push(id);
+          added++;
+        }
+      });
+      updateQueueUI();
+      if (added > 0 && isBusy) {
+        showToast(`📋 เพิ่มเข้าคิวรันแล้ว (รอในคิว ${executionQueue.length} Cell)`);
+      }
+      drainExecutionQueue();
+    }
+
+    async function runCell(id, moveNext = false) {
+      const idx = cells.findIndex((c) => c.id === id);
+      if (idx === -1) return false;
+      const cell = cells[idx];
+
+      if (cell.type === "markdown") {
+        renderMarkdownCell(id, moveNext);
+        return true;
+      }
 
       if (moveNext) {
         if (idx + 1 < cells.length) focusCell(cells[idx + 1]);
         else addCell("", "code");
       }
-      return succeeded;
+
+      enqueueCellIds([id]);
+      return true;
+    }
+
+    function runCellsAbove(targetId) {
+      const idx = cells.findIndex((c) => c.id === targetId);
+      if (idx <= 0) {
+        showToast("ไม่มี Cell ด้านบนให้รัน");
+        return;
+      }
+      enqueueCellIds(cells.slice(0, idx).map((c) => c.id));
+    }
+
+    function runCellsBelow(targetId) {
+      const idx = cells.findIndex((c) => c.id === targetId);
+      if (idx === -1) return;
+      enqueueCellIds(cells.slice(idx).map((c) => c.id));
     }
 
     async function runAllCells() {
-      if (notifyBusyIfNeeded()) return;
-      for (const cell of [...cells]) {
-        if (cell.type === "markdown") {
-          if (!cell.rendered) renderMarkdownCell(cell.id, false);
-          continue;
-        }
-        const ok = await runCell(cell.id, false);
-        if (!ok) break;
+      enqueueCellIds(cells.map((c) => c.id));
+    }
+
+    async function restartAndRunAll() {
+      const ok = await resetKernel();
+      if (ok) {
+        enqueueCellIds(cells.map((c) => c.id));
       }
     }
 
     async function interruptKernel() {
-      if (!isBusy) return;
+      const hadQueue = executionQueue.length > 0;
+      clearExecutionQueue();
+      if (!isBusy) {
+        if (hadQueue) showToast("⏹ ล้างคิวรันเรียบร้อย");
+        return;
+      }
       document.getElementById("btnStop").disabled = true;
       document.getElementById("kernelStatusText").textContent = "กำลังสั่งหยุด Kernel...";
       showToast("⏹ กำลังส่งคำสั่งหยุดไปยัง Python Kernel...");
@@ -2666,6 +3646,7 @@
     }
 
     async function resetKernel() {
+      clearExecutionQueue();
       if (isBusy) await interruptKernel();
       setBusyState(true, "กำลังรีเซ็ต Kernel...");
       try {
@@ -2682,11 +3663,14 @@
           renderVariablesList([]);
           pollSystemMetrics();
           setBusyState(false, `รีเซ็ต Kernel สำเร็จ (Polars ${data.polars_version || ""})`);
+          return true;
         } else {
           setBusyState(false, data.error || "รีเซ็ต Kernel ล้มเหลว", "error");
+          return false;
         }
       } catch (err) {
         setBusyState(false, "รีเซ็ต Kernel ล้มเหลว: " + err.message, "error");
+        return false;
       }
     }
 
@@ -2976,8 +3960,223 @@
       return `polars-etl-${stamp}.${ext}`;
     }
 
+    function splitNbLines(str) {
+      const s = String(str || "");
+      if (!s) return [];
+      return s.split("\n").map((line, idx, arr) => (idx < arr.length - 1 ? line + "\n" : line));
+    }
+
+    function joinNbText(val) {
+      if (Array.isArray(val)) return val.join("");
+      return val != null ? String(val) : "";
+    }
+
+    function buildStaticHtmlTableFromDf(item) {
+      const cols = item.columns || [];
+      const dtypes = item.dtypes || [];
+      const rows = item.rows || [];
+      const ths = cols.map((c, i) => `<th><div>${escapeHtml(c)}</div><small style="opacity:.7;font-family:monospace;">${escapeHtml(dtypes[i] || "")}</small></th>`).join("");
+      const trs = rows.map((r) => {
+        const tds = r.map((v) => `<td>${v === null || v === undefined ? '<em style="opacity:.55">null</em>' : escapeHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</td>`).join("");
+        return `<tr>${tds}</tr>`;
+      }).join("");
+      return `<table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`;
+    }
+
+    function richItemToNbOutput(item, outputType = "display_data", execCount = null) {
+      if (!item || !item.kind || item.kind === "none") return null;
+      if (item.kind === "stdout") {
+        return { output_type: "stream", name: "stdout", text: splitNbLines(item.text || "") };
+      }
+
+      const data = {};
+      if (item.kind === "dataframe") {
+        const [rCnt, cCnt] = item.shape || [(item.rows || []).length, (item.columns || []).length];
+        data["application/vnd.polars-etl.dataframe+json"] = item;
+        data["text/html"] = splitNbLines(buildStaticHtmlTableFromDf(item));
+        data["text/plain"] = [`${item.engine || "DataFrame"} (${rCnt} x ${cCnt})`];
+      } else if (item.kind === "lazyframe") {
+        data["application/vnd.polars-etl.lazyframe+json"] = item;
+        data["text/plain"] = [`<Polars LazyFrame (${(item.columns || []).length} cols)>`];
+      } else if (item.kind === "vegalite") {
+        data["application/vnd.vegalite.v5+json"] = item.spec || {};
+        data["text/plain"] = ["<Vega-Lite Chart>"];
+      } else if (item.kind === "map") {
+        data["application/vnd.polars-etl.map+json"] = item;
+        data["text/plain"] = [`<MapView points=${(item.points || []).length}>`];
+      } else if (item.kind === "image") {
+        const mime = item.mime || "image/png";
+        data[mime] = item.data || "";
+        data["text/plain"] = [`<Image ${mime}>`];
+      } else if (item.kind === "svg") {
+        data["image/svg+xml"] = splitNbLines(item.svg || "");
+        data["text/plain"] = ["<SVG>"];
+      } else if (item.kind === "markdown") {
+        data["text/markdown"] = splitNbLines(item.text || "");
+        data["text/plain"] = splitNbLines(item.text || "");
+      } else if (item.kind === "html") {
+        data["text/html"] = splitNbLines(item.html || "");
+        data["text/plain"] = ["<HTML>"];
+      } else if (item.kind === "text") {
+        data["text/plain"] = splitNbLines(item.text != null ? String(item.text) : "");
+      } else {
+        return null;
+      }
+
+      const outObj = { output_type: outputType, data, metadata: {} };
+      if (outputType === "execute_result") {
+        outObj.execution_count = typeof execCount === "number" ? execCount : null;
+      }
+      return outObj;
+    }
+
+    function serializeCellOutputsToNbformat(lastResponse, execCount) {
+      if (!lastResponse) return [];
+      const outputs = [];
+      if (Array.isArray(lastResponse.displays)) {
+        lastResponse.displays.forEach((item) => {
+          const converted = richItemToNbOutput(item, "display_data", execCount);
+          if (converted) outputs.push(converted);
+        });
+      }
+      if (lastResponse.stdout) {
+        outputs.push({ output_type: "stream", name: "stdout", text: splitNbLines(lastResponse.stdout) });
+      }
+      if (lastResponse.stderr) {
+        outputs.push({ output_type: "stream", name: "stderr", text: splitNbLines(lastResponse.stderr) });
+      }
+      if (lastResponse.error) {
+        const errText = String(lastResponse.error);
+        const lines = errText.split("\n");
+        const lastLine = lines.filter((l) => l.trim()).pop() || "Error";
+        outputs.push({
+          output_type: "error",
+          ename: lastLine.split(":")[0] || "Error",
+          evalue: lastLine,
+          traceback: splitNbLines(errText)
+        });
+      }
+      if (lastResponse.result && lastResponse.result.kind && lastResponse.result.kind !== "none") {
+        const converted = richItemToNbOutput(lastResponse.result, "execute_result", execCount);
+        if (converted) outputs.push(converted);
+      }
+      return outputs;
+    }
+
+    function nbDataToRichItem(data) {
+      if (!data || typeof data !== "object") return null;
+      if (data["application/vnd.polars-etl.dataframe+json"]) {
+        return Object.assign({}, data["application/vnd.polars-etl.dataframe+json"], { _from_saved_ipynb: true });
+      }
+      if (data["application/vnd.polars-etl.lazyframe+json"]) {
+        return data["application/vnd.polars-etl.lazyframe+json"];
+      }
+      if (data["application/vnd.polars-etl.map+json"]) {
+        return data["application/vnd.polars-etl.map+json"];
+      }
+      const vegaKey = Object.keys(data).find((k) => k.startsWith("application/vnd.vegalite."));
+      if (vegaKey && data[vegaKey]) {
+        return { kind: "vegalite", spec: data[vegaKey] };
+      }
+      if (data["image/svg+xml"]) {
+        return { kind: "svg", svg: joinNbText(data["image/svg+xml"]) };
+      }
+      for (const mime of ["image/png", "image/jpeg", "image/webp", "image/gif"]) {
+        if (data[mime]) {
+          return { kind: "image", mime, data: joinNbText(data[mime]).replace(/\s+/g, "") };
+        }
+      }
+      if (data["text/markdown"]) {
+        return { kind: "markdown", text: joinNbText(data["text/markdown"]) };
+      }
+      if (data["text/html"]) {
+        return { kind: "html", html: joinNbText(data["text/html"]) };
+      }
+      if (data["text/plain"]) {
+        return { kind: "text", text: joinNbText(data["text/plain"]) };
+      }
+      return null;
+    }
+
+    function deserializeNbformatOutputs(nbOutputs, execCount) {
+      if (!Array.isArray(nbOutputs) || nbOutputs.length === 0) return null;
+      const displays = [];
+      let stdout = "";
+      let stderr = "";
+      let error = null;
+      let result = { kind: "none" };
+
+      nbOutputs.forEach((o) => {
+        if (!o || !o.output_type) return;
+        if (o.output_type === "stream") {
+          const txt = joinNbText(o.text);
+          if (o.name === "stderr") stderr += txt;
+          else stdout += txt;
+        } else if (o.output_type === "error") {
+          const tb = Array.isArray(o.traceback) ? o.traceback.join("\n").replace(/\x1b\[[0-9;]*m/g, "") : "";
+          error = tb || `${o.ename || "Error"}: ${o.evalue || ""}`;
+        } else if (o.output_type === "display_data") {
+          const item = nbDataToRichItem(o.data);
+          if (item) displays.push(item);
+        } else if (o.output_type === "execute_result") {
+          const item = nbDataToRichItem(o.data);
+          if (item) result = item;
+        }
+      });
+
+      if (!stdout && !stderr && !error && displays.length === 0 && result.kind === "none") {
+        return null;
+      }
+      return {
+        ok: !error,
+        execution_count: execCount,
+        elapsed_ms: null,
+        stdout,
+        stderr,
+        error,
+        displays,
+        result
+      };
+    }
+
+    function buildIpynbJsonString() {
+      const nb = {
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: "Python 3 (Polars ETL)", language: "python", name: "python3" },
+          language_info: { name: "python", version: "3.12" }
+        },
+        cells: cells.map((c) => {
+          const code = getCellCode(c);
+          const lines = splitNbLines(code);
+          if (c.type === "markdown") {
+            return {
+              id: c.id,
+              cell_type: "markdown",
+              metadata: {},
+              source: lines
+            };
+          }
+          const execCount = typeof c.execCount === "number" ? c.execCount : null;
+          const meta = c.type === "sql"
+            ? { polars_etl_type: "sql", sql_var: c.sqlVar || "sql_df" }
+            : {};
+          return {
+            id: c.id,
+            cell_type: "code",
+            execution_count: execCount,
+            metadata: meta,
+            outputs: serializeCellOutputsToNbformat(c.lastResponse, execCount),
+            source: lines
+          };
+        })
+      };
+      return JSON.stringify(nb, null, 2);
+    }
+
     async function saveTextWithDialog(defaultFilename, extension, content, mimeType) {
-      if (isSavingFile) return;
+      if (isSavingFile) return null;
       isSavingFile = true;
       try {
         const res = await fetch("/api/save-file", {
@@ -2995,18 +4194,21 @@
         if (data.ok) {
           if (data.cancelled) {
             if (!isBusy) setBusyState(false, "ยกเลิกการบันทึกไฟล์");
-            return;
+            return null;
           }
           if (data.parent_dir) lastSaveDir = data.parent_dir;
           if (data.name && (extension === "ipynb" || extension === "py")) {
             currentNotebookStem = data.name.replace(/\.[^.]+$/, "") || currentNotebookStem;
           }
+          if (extension === "ipynb" && data.path) {
+            currentNotebookPath = data.path;
+            markDirty(false);
+          }
           if (!isBusy) setBusyState(false, `บันทึกไฟล์ ${data.name} สำเร็จ`);
           showToast(`💾 บันทึกไฟล์สำเร็จ: ${data.path}`);
-          return;
+          return data;
         }
 
-        // กรณี Linux Headless ไม่มี GUI -> ใช้ Browser Save Picker หรือดาวน์โหลดปกติแทน
         if (data.fallback_browser) {
           if (typeof window.showSaveFilePicker === "function") {
             try {
@@ -3025,60 +4227,68 @@
               const writable = await handle.createWritable();
               await writable.write(content);
               await writable.close();
+              if (extension === "ipynb") markDirty(false);
               if (!isBusy) setBusyState(false, `บันทึกไฟล์ ${handle.name} สำเร็จ`);
               showToast(`💾 บันทึกไฟล์สำเร็จ: ${handle.name}`);
-              return;
+              return { ok: true, name: handle.name };
             } catch (err) {
-              if (err && err.name === "AbortError") return;
+              if (err && err.name === "AbortError") return null;
             }
           }
           downloadTextFile(defaultFilename, content, mimeType);
+          if (extension === "ipynb") markDirty(false);
           if (!isBusy) setBusyState(false, `ดาวน์โหลด ${defaultFilename} แล้ว`);
-          return;
+          return { ok: true, name: defaultFilename };
         }
 
         alert(data.error || "บันทึกไฟล์ไม่สำเร็จ");
+        return null;
       } catch (err) {
         alert("เกิดข้อผิดพลาดขณะบันทึกไฟล์: " + err.message);
+        return null;
       } finally {
         isSavingFile = false;
       }
     }
 
-    async function saveIpynb() {
-      const nb = {
-        nbformat: 4,
-        nbformat_minor: 5,
-        metadata: {
-          kernelspec: { display_name: "Python 3 (Polars ETL)", language: "python", name: "python3" },
-          language_info: { name: "python", version: "3.12" }
-        },
-        cells: cells.map((c) => {
-          const code = getCellCode(c);
-          const lines = code.split("\n").map((line, idx, arr) => (idx < arr.length - 1 ? line + "\n" : line));
-          if (c.type === "markdown") {
-            return {
-              id: c.id,
-              cell_type: "markdown",
-              metadata: {},
-              source: lines
-            };
+    async function saveCurrentNotebook(forceDialog = false) {
+      const content = buildIpynbJsonString();
+      if (!forceDialog && currentNotebookPath && currentNotebookPath.toLowerCase().endsWith(".ipynb")) {
+        if (isSavingFile) return;
+        isSavingFile = true;
+        try {
+          const res = await fetch("/api/save-file-direct", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: currentNotebookPath, content })
+          });
+          const data = await res.json();
+          if (data.ok) {
+            markDirty(false);
+            if (!isBusy) setBusyState(false, `บันทึกทับ ${data.name} เรียบร้อย`);
+            showToast(`💾 บันทึกทับแล้ว: ${data.name}`);
+            return;
           }
-          return {
-            id: c.id,
-            cell_type: "code",
-            execution_count: typeof c.execCount === "number" ? c.execCount : null,
-            metadata: {},
-            outputs: [],
-            source: lines
-          };
-        })
-      };
+          alert(data.error || "บันทึกทับไฟล์เดิมไม่สำเร็จ");
+        } catch (err) {
+          alert("เกิดข้อผิดพลาดขณะบันทึกทับ: " + err.message);
+        } finally {
+          isSavingFile = false;
+        }
+        return;
+      }
+      await saveIpynb(true);
+    }
+
+    async function saveIpynb(forceDialog = true) {
+      if (!forceDialog && currentNotebookPath && currentNotebookPath.toLowerCase().endsWith(".ipynb")) {
+        return saveCurrentNotebook(false);
+      }
       const defaultName = buildDefaultSaveName("ipynb");
       await saveTextWithDialog(
         defaultName,
         "ipynb",
-        JSON.stringify(nb, null, 2),
+        buildIpynbJsonString(),
         "application/x-ipynb+json;charset=utf-8"
       );
     }
@@ -3091,6 +4301,11 @@
           const commented = raw.split("\n").map((l) => (l ? `# ${l}` : "#")).join("\n");
           return `# %% [markdown]\n${commented}\n`;
         }
+        if (c.type === "sql") {
+          const vname = c.sqlVar || "sql_df";
+          const safeSql = raw.replace(/"""/g, '\\"\\"\\"');
+          return `# %% [Cell ${i + 1} - SQL -> ${vname}]\n_sql_ctx = pl.SQLContext()\nfor _k, _v in list(globals().items()):\n    if not _k.startswith("_") and isinstance(_v, (pl.DataFrame, pl.LazyFrame)):\n        _sql_ctx.register(_k, _v)\n${vname} = _sql_ctx.execute("""\n${safeSql}\n""", eager=True)\n${vname}\n`;
+        }
         return `# %% [Cell ${i + 1}]\n${raw}\n`;
       });
       const defaultName = buildDefaultSaveName("py");
@@ -3102,71 +4317,113 @@
       );
     }
 
+    function applyLoadedNotebookText(text, fileName, fullPath = null, parentDir = null) {
+      const lower = (fileName || "").toLowerCase();
+      let loadedItems = [];
+
+      if (lower.endsWith(".py")) {
+        const regex = /^#\s*%%(.*)$/gm;
+        let match;
+        const markers = [];
+        while ((match = regex.exec(text)) !== null) {
+          markers.push({ index: match.index, end: regex.lastIndex, header: match[1] || "" });
+        }
+        if (markers.length === 0) {
+          loadedItems.push({ type: "code", rendered: false, code: text.trim() });
+        } else {
+          markers.forEach((m, idx) => {
+            const sliceEnd = idx + 1 < markers.length ? markers[idx + 1].index : text.length;
+            const body = text.slice(m.end, sliceEnd).trim();
+            const isMd = /\[markdown\]|\bmarkdown\b/i.test(m.header);
+            if (isMd) {
+              const unprefixed = body.split("\n").map((l) => l.replace(/^#\s?/, "")).join("\n");
+              loadedItems.push({ type: "markdown", rendered: true, code: unprefixed });
+            } else {
+              loadedItems.push({ type: "code", rendered: false, code: body });
+            }
+          });
+        }
+      } else {
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed.cells)) {
+          loadedItems = parsed.cells
+            .filter((item) => !item.cell_type || item.cell_type === "code" || item.cell_type === "markdown")
+            .map((item) => {
+              let src = "";
+              if (Array.isArray(item.source)) src = item.source.join("");
+              else if (typeof item.source === "string") src = item.source;
+              else if (typeof item.code === "string") src = item.code;
+              const isMd = item.cell_type === "markdown" || item.type === "markdown";
+              const isSql = !isMd && item.metadata && item.metadata.polars_etl_type === "sql";
+              const execCount = typeof item.execution_count === "number" ? item.execution_count : null;
+              const restoredResp = !isMd ? deserializeNbformatOutputs(item.outputs, execCount) : null;
+              return {
+                type: isMd ? "markdown" : (isSql ? "sql" : "code"),
+                sqlVar: (item.metadata && item.metadata.sql_var) || "sql_df",
+                rendered: isMd,
+                code: src,
+                execCount,
+                lastResponse: restoredResp
+              };
+            });
+        } else {
+          throw new Error("โครงสร้างไฟล์ไม่ใช่ .ipynb หรือ .json ที่รองรับ");
+        }
+      }
+
+      if (loadedItems.length === 0) loadedItems = [{ type: "code", sqlVar: "sql_df", rendered: false, code: "" }];
+      clearExecutionQueue();
+      cells = loadedItems.map((item) => ({
+        id: genId(),
+        type: item.type,
+        sqlVar: item.sqlVar || "sql_df",
+        rendered: Boolean(item.rendered),
+        code: item.code,
+        execCount: item.execCount != null ? item.execCount : null,
+        elapsedMs: null,
+        lastResponse: item.lastResponse || null
+      }));
+      currentNotebookStem = (fileName || "").replace(/\.[^.]+$/, "") || null;
+      currentNotebookPath = (fullPath && lower.endsWith(".ipynb")) ? fullPath : null;
+      if (parentDir) lastSaveDir = parentDir;
+      activeCellId = cells[0].id;
+      renderAllCells();
+      saveDraftToLocal(false);
+      markDirty(false);
+      setBusyState(false, `เปิดไฟล์ ${fileName} สำเร็จ`);
+      showToast(`📂 เปิดไฟล์ ${fileName} แล้ว${currentNotebookPath ? " (กด Ctrl+S บันทึกทับได้ทันที)" : ""}`);
+    }
+
+    async function openNotebookSmart() {
+      try {
+        const res = await fetch("/api/open-notebook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ initial_dir: lastSaveDir || null })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          if (data.cancelled) return;
+          applyLoadedNotebookText(data.content || "", data.name || "notebook.ipynb", data.path, data.parent_dir);
+          return;
+        }
+        if (data.fallback_browser) {
+          document.getElementById("nbFileInput").click();
+          return;
+        }
+        alert(data.error || "เปิดไฟล์ Notebook ไม่สำเร็จ");
+      } catch (_) {
+        document.getElementById("nbFileInput").click();
+      }
+    }
+
     function loadNotebookFile(event) {
       const file = event.target.files[0];
       if (!file) return;
       const reader = new FileReader();
       reader.onload = (e) => {
         try {
-          const text = String(e.target.result || "");
-          const lower = file.name.toLowerCase();
-          let loadedItems = [];
-
-          if (lower.endsWith(".py")) {
-            const regex = /^#\s*%%(.*)$/gm;
-            let match;
-            const markers = [];
-            while ((match = regex.exec(text)) !== null) {
-              markers.push({ index: match.index, end: regex.lastIndex, header: match[1] || "" });
-            }
-            if (markers.length === 0) {
-              loadedItems.push({ type: "code", rendered: false, code: text.trim() });
-            } else {
-              markers.forEach((m, idx) => {
-                const sliceEnd = idx + 1 < markers.length ? markers[idx + 1].index : text.length;
-                const body = text.slice(m.end, sliceEnd).trim();
-                const isMd = /\[markdown\]|\bmarkdown\b/i.test(m.header);
-                if (isMd) {
-                  const unprefixed = body.split("\n").map((l) => l.replace(/^#\s?/, "")).join("\n");
-                  loadedItems.push({ type: "markdown", rendered: true, code: unprefixed });
-                } else {
-                  loadedItems.push({ type: "code", rendered: false, code: body });
-                }
-              });
-            }
-          } else {
-            const parsed = JSON.parse(text);
-            if (Array.isArray(parsed.cells)) {
-              loadedItems = parsed.cells
-                .filter((item) => !item.cell_type || item.cell_type === "code" || item.cell_type === "markdown")
-                .map((item) => {
-                  let src = "";
-                  if (Array.isArray(item.source)) src = item.source.join("");
-                  else if (typeof item.source === "string") src = item.source;
-                  else if (typeof item.code === "string") src = item.code;
-                  const isMd = item.cell_type === "markdown" || item.type === "markdown";
-                  return { type: isMd ? "markdown" : "code", rendered: isMd, code: src };
-                });
-            } else {
-              throw new Error("โครงสร้างไฟล์ไม่ใช่ .ipynb หรือ .json ที่รองรับ");
-            }
-          }
-
-          if (loadedItems.length === 0) loadedItems = [{ type: "code", rendered: false, code: "" }];
-          cells = loadedItems.map((item) => ({
-            id: genId(),
-            type: item.type,
-            rendered: Boolean(item.rendered),
-            code: item.code,
-            execCount: null,
-            elapsedMs: null,
-            lastResponse: null
-          }));
-          currentNotebookStem = file.name.replace(/\.[^.]+$/, "") || null;
-          activeCellId = cells[0].id;
-          renderAllCells();
-          saveDraftToLocal();
-          setBusyState(false, `เปิดไฟล์ ${file.name} สำเร็จ`);
+          applyLoadedNotebookText(String(e.target.result || ""), file.name, null, null);
         } catch (err) {
           alert("ไม่สามารถเปิดไฟล์ได้: " + err.message);
         } finally {
@@ -3174,6 +4431,310 @@
         }
       };
       reader.readAsText(file, "UTF-8");
+    }
+
+    // ======================== STANDALONE HTML REPORT EXPORTER ========================
+
+    function openReportModal() {
+      const titleInput = document.getElementById("reportTitleInput");
+      if (titleInput && currentNotebookStem && titleInput.value.startsWith("รายงานการวิเคราะห์ข้อมูล")) {
+        titleInput.value = currentNotebookStem;
+      }
+      document.getElementById("reportModal").classList.add("open");
+    }
+
+    function closeReportModal() {
+      document.getElementById("reportModal").classList.remove("open");
+    }
+
+    async function loadVegaVendorAssets() {
+      if (vegaVendorCache) return vegaVendorCache;
+      const [vegaRes, vlRes, veRes] = await Promise.all([
+        fetch("/vendor/vega.js"),
+        fetch("/vendor/vega-lite.js"),
+        fetch("/vendor/vega-embed.js")
+      ]);
+      vegaVendorCache = {
+        vegaJs: await vegaRes.text(),
+        vegaLiteJs: await vlRes.text(),
+        vegaEmbedJs: await veRes.text()
+      };
+      return vegaVendorCache;
+    }
+
+    async function exportNotebookReportHtml() {
+      const titleText = (document.getElementById("reportTitleInput").value || "Polars ETL Report").trim();
+      const theme = document.getElementById("reportThemeSelect").value || "light";
+      const includeCode = document.getElementById("reportIncludeCode").checked;
+      const includeStreams = document.getElementById("reportIncludeStreams").checked;
+      closeReportModal();
+
+      const chartJobs = [];
+      const mapJobs = [];
+      const sectionsHtml = [];
+
+      function renderItemForReport(item) {
+        if (!item || !item.kind || item.kind === "none") return "";
+        if (item.kind === "stdout") {
+          return includeStreams ? `<pre class="rpt-pre">${escapeHtml(item.text || "")}</pre>` : "";
+        }
+        if (item.kind === "dataframe") {
+          const [rCnt, cCnt] = item.shape || [(item.rows || []).length, (item.columns || []).length];
+          const caption = `${escapeHtml(item.engine || "DataFrame")} — ${rCnt.toLocaleString()} แถว × ${cCnt.toLocaleString()} คอลัมน์${item.truncated ? ` (แสดง ${item.preview_limit} แถวแรก)` : ""}`;
+          return `<div class="rpt-block"><div class="rpt-caption">${caption}</div><div class="rpt-table-wrap">${buildStaticHtmlTableFromDf(item)}</div></div>`;
+        }
+        if (item.kind === "lazyframe") {
+          return `<div class="rpt-block"><div class="rpt-caption">LazyFrame Schema (${(item.columns || []).length} คอลัมน์)</div></div>`;
+        }
+        if (item.kind === "vegalite") {
+          const cid = `rpt_chart_${chartJobs.length}`;
+          chartJobs.push({ id: cid, spec: item.spec || {} });
+          return `<div class="rpt-block"><div id="${cid}" class="rpt-chart-host"></div></div>`;
+        }
+        if (item.kind === "map") {
+          const mid = `rpt_map_${mapJobs.length}`;
+          mapJobs.push({ id: mid, data: item });
+          const caption = item.title ? `🗺 ${escapeHtml(item.title)}` : "🗺 แผนที่พิกัดภูมิศาสตร์";
+          return `<div class="rpt-block"><div class="rpt-caption">${caption}</div><div id="${mid}" class="rpt-map-host"></div></div>`;
+        }
+        if (item.kind === "image") {
+          const mime = item.mime || "image/png";
+          return `<div class="rpt-block rpt-img-wrap"><img src="data:${mime};base64,${item.data || ""}" alt="Chart" /></div>`;
+        }
+        if (item.kind === "svg") {
+          return `<div class="rpt-block rpt-svg-wrap">${item.svg || ""}</div>`;
+        }
+        if (item.kind === "markdown") {
+          return `<div class="rpt-md">${renderMarkdownToHtml(item.text || "")}</div>`;
+        }
+        if (item.kind === "html") {
+          return `<div class="rpt-block">${item.html || ""}</div>`;
+        }
+        if (item.kind === "text") {
+          return includeStreams ? `<pre class="rpt-pre">${escapeHtml(item.text != null ? String(item.text) : "")}</pre>` : "";
+        }
+        return "";
+      }
+
+      cells.forEach((c, idx) => {
+        const code = getCellCode(c);
+        if (c.type === "markdown") {
+          if (code.trim()) {
+            sectionsHtml.push(`<section class="rpt-section rpt-md">${renderMarkdownToHtml(code)}</section>`);
+          }
+          return;
+        }
+
+        const parts = [];
+        if (includeCode && code.trim()) {
+          const langLabel = c.type === "sql" ? `SQL → ${c.sqlVar || "sql_df"}` : `Python [${c.execCount || idx + 1}]`;
+          parts.push(`<div class="rpt-code-box"><div class="rpt-code-label">${escapeHtml(langLabel)}</div><pre class="rpt-code"><code>${escapeHtml(code)}</code></pre></div>`);
+        }
+
+        const resp = c.lastResponse;
+        if (resp) {
+          if (Array.isArray(resp.displays)) {
+            resp.displays.forEach((it) => {
+              const h = renderItemForReport(it);
+              if (h) parts.push(h);
+            });
+          }
+          if (includeStreams && resp.stdout) {
+            parts.push(`<pre class="rpt-pre">${escapeHtml(resp.stdout)}</pre>`);
+          }
+          if (includeStreams && resp.stderr) {
+            parts.push(`<pre class="rpt-pre rpt-warn">${escapeHtml(resp.stderr)}</pre>`);
+          }
+          if (resp.error) {
+            parts.push(`<pre class="rpt-pre rpt-err">${escapeHtml(resp.error)}</pre>`);
+          }
+          if (resp.result) {
+            const h = renderItemForReport(resp.result);
+            if (h) parts.push(h);
+          }
+        }
+
+        if (parts.length > 0) {
+          sectionsHtml.push(`<section class="rpt-section">${parts.join("\n")}</section>`);
+        }
+      });
+
+      const safeScript = (s) => String(s || "").replace(/<\/script/gi, "<\\/script");
+      let headVendorHtml = "";
+      let bodyVendorScripts = "";
+
+      if (chartJobs.length > 0) {
+        const vAssets = await loadVegaVendorAssets();
+        bodyVendorScripts += `<script>${safeScript(vAssets.vegaJs)}<\/script>\n<script>${safeScript(vAssets.vegaLiteJs)}<\/script>\n<script>${safeScript(vAssets.vegaEmbedJs)}<\/script>\n`;
+      }
+      if (mapJobs.length > 0) {
+        const lAssets = await loadLeafletVendorAssets();
+        headVendorHtml += `<style>${lAssets.leafletCss}</style>`;
+        bodyVendorScripts += `<script>${safeScript(lAssets.leafletJs)}<\/script>\n<script>${safeScript(lAssets.leafletHeatJs)}<\/script>\n`;
+      }
+
+      const isDark = theme === "dark";
+      const bg = isDark ? "#141517" : "#ffffff";
+      const fg = isDark ? "#e2e4e9" : "#1f2937";
+      const muted = isDark ? "#9398a3" : "#64748b";
+      const cardBg = isDark ? "#1c1d21" : "#f8fafc";
+      const border = isDark ? "#32363f" : "#cbd5e1";
+      const thBg = isDark ? "#23252a" : "#e2e8f0";
+      const nowStr = new Date().toLocaleString("th-TH");
+
+      const reportHtml = `<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(titleText)}</title>
+  ${headVendorHtml}
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: ${bg}; color: ${fg}; font-family: "Sarabun", "Noto Sans Thai", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.65; }
+    .rpt-container { max-width: 1080px; margin: 0 auto; padding: 32px 28px 60px; }
+    .rpt-header { border-bottom: 2px solid ${border}; padding-bottom: 14px; margin-bottom: 24px; display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
+    .rpt-header h1 { margin: 0; font-size: 1.7rem; }
+    .rpt-meta { font-size: 0.85rem; color: ${muted}; }
+    .rpt-section { margin-bottom: 22px; }
+    .rpt-md h1, .rpt-md h2, .rpt-md h3 { margin: 0.8em 0 0.4em; line-height: 1.35; }
+    .rpt-md blockquote { border-left: 3px solid #4a789c; margin: 0.6em 0; padding: 6px 14px; background: ${cardBg}; }
+    .rpt-md code { font-family: "JetBrains Mono", Consolas, monospace; font-size: 0.86em; background: ${cardBg}; border: 1px solid ${border}; padding: 1px 5px; border-radius: 4px; }
+    .rpt-md pre { background: ${cardBg}; border: 1px solid ${border}; padding: 10px 14px; border-radius: 6px; overflow-x: auto; }
+    .rpt-md pre code { border: none; padding: 0; }
+    .rpt-code-box { margin-bottom: 10px; border: 1px solid ${border}; border-radius: 7px; overflow: hidden; }
+    .rpt-code-label { font-family: monospace; font-size: 0.78rem; padding: 4px 10px; background: ${thBg}; color: ${muted}; border-bottom: 1px solid ${border}; }
+    .rpt-code { margin: 0; padding: 10px 12px; background: ${cardBg}; overflow-x: auto; font-family: "JetBrains Mono", Consolas, monospace; font-size: 0.84rem; }
+    .rpt-pre { margin: 6px 0; padding: 10px 12px; background: ${cardBg}; border: 1px solid ${border}; border-radius: 6px; font-family: "JetBrains Mono", Consolas, monospace; font-size: 0.83rem; white-space: pre-wrap; word-break: break-word; }
+    .rpt-warn { border-color: #d97706; }
+    .rpt-err { border-color: #dc2626; color: ${isDark ? "#fca5a5" : "#991b1b"}; }
+    .rpt-block { margin: 10px 0; }
+    .rpt-caption { font-size: 0.84rem; font-weight: 600; color: ${muted}; margin-bottom: 6px; }
+    .rpt-table-wrap { overflow-x: auto; border: 1px solid ${border}; border-radius: 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { border: 1px solid ${border}; padding: 6px 10px; text-align: left; }
+    th { background: ${thBg}; }
+    .rpt-img-wrap, .rpt-svg-wrap { text-align: center; }
+    .rpt-img-wrap img, .rpt-svg-wrap svg { max-width: 100%; height: auto; border-radius: 6px; border: 1px solid ${border}; }
+    .rpt-chart-host { overflow-x: auto; padding: 6px 0; }
+    .rpt-map-host { width: 100%; height: 460px; border-radius: 7px; border: 1px solid ${border}; background: #0f131a; }
+    .map-popup-table { border-collapse: collapse; font-size: 12px; }
+    .map-popup-table th { background: transparent; border: none; padding: 2px 8px 2px 0; }
+    .map-popup-table td { border: none; padding: 2px 0; }
+    @media print {
+      body { background: #fff !important; color: #111 !important; }
+      .rpt-container { max-width: 100%; padding: 0; }
+      .rpt-block, .rpt-section { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="rpt-container">
+    <header class="rpt-header">
+      <h1>${escapeHtml(titleText)}</h1>
+      <div class="rpt-meta">สร้างเมื่อ: ${escapeHtml(nowStr)} · Polars ETL Notebook</div>
+    </header>
+    ${sectionsHtml.join("\n")}
+  </div>
+  ${bodyVendorScripts}
+  <script>
+    const CHART_JOBS = ${safeScript(JSON.stringify(chartJobs))};
+    const MAP_JOBS = ${safeScript(JSON.stringify(mapJobs))};
+    const IS_DARK = ${isDark ? "true" : "false"};
+    const PALETTE = ${JSON.stringify(MAP_PALETTE)};
+    const TRANSPARENT_TILE = "${TRANSPARENT_TILE}";
+
+    if (typeof window.vegaEmbed === "function") {
+      CHART_JOBS.forEach((job) => {
+        const el = document.getElementById(job.id);
+        if (!el) return;
+        const spec = JSON.parse(JSON.stringify(job.spec || {}));
+        if (IS_DARK) {
+          spec.config = Object.assign({
+            background: "#1c1d21",
+            title: { color: "#eceef2" },
+            axis: { labelColor: "#cfd4dc", titleColor: "#e2e4e9", gridColor: "#262932" },
+            legend: { labelColor: "#cfd4dc", titleColor: "#e2e4e9" }
+          }, spec.config || {});
+        }
+        window.vegaEmbed(el, spec, { actions: { export: true, source: false, compiled: false, editor: false }, renderer: "canvas" }).catch(() => {});
+      });
+    }
+
+    function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+    function popupHtml(obj){
+      if(!obj) return "";
+      const rows = Object.entries(obj).map(([k,v]) => "<tr><th>"+esc(k)+"</th><td>"+(v===null||v===undefined?"<i>null</i>":esc(v))+"</td></tr>").join("");
+      return rows ? '<table class="map-popup-table">'+rows+'</table>' : "";
+    }
+
+    if (typeof window.L !== "undefined") {
+      MAP_JOBS.forEach((job) => {
+        const el = document.getElementById(job.id);
+        if (!el) return;
+        const mapData = job.data || {};
+        const map = L.map(el, { preferCanvas: true });
+        const darkCanvas = L.gridLayer();
+        darkCanvas.createTile = () => { const d = document.createElement("div"); d.style.background = "#0f131a"; return d; };
+        const osmTile = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, errorTileUrl: TRANSPARENT_TILE, attribution: "&copy; OpenStreetMap" }).addTo(map);
+        const baseMaps = { "OpenStreetMap": osmTile, "Dark Canvas (Offline)": darkCanvas };
+        const overlays = {};
+        const bounds = L.latLngBounds([]);
+
+        (mapData.geojson_layers || []).forEach((layer) => {
+          const gl = L.geoJSON(layer.geojson, {
+            style: () => ({ color: layer.color || "#38bdf8", fillColor: layer.fill_color || layer.color || "#38bdf8", fillOpacity: layer.fill_opacity ?? 0.18, weight: layer.weight ?? 2 }),
+            onEachFeature: (f, l) => { const h = popupHtml(f.properties); if(h) l.bindPopup(h); }
+          }).addTo(map);
+          overlays[layer.name + " (" + layer.feature_count + ")"] = gl;
+          try { const gb = gl.getBounds(); if(gb.isValid()) bounds.extend(gb); } catch(_){}
+        });
+
+        const pts = mapData.points || [];
+        const cfg = mapData.config || {};
+        if (pts.length > 0) {
+          const colorMap = new Map();
+          let cIdx = 0;
+          const sizeVals = pts.map(p => p.size_val).filter(v => typeof v === "number" && isFinite(v));
+          const minS = sizeVals.length ? Math.min(...sizeVals) : 0;
+          const maxS = sizeVals.length ? Math.max(...sizeVals) : 0;
+          const grp = L.layerGroup();
+          const heatPts = [];
+          pts.forEach((p) => {
+            let col = "#38bdf8";
+            if (cfg.color_col) {
+              const key = p.color_val ?? "null";
+              if (!colorMap.has(key)) { colorMap.set(key, PALETTE[cIdx % PALETTE.length]); cIdx++; }
+              col = colorMap.get(key);
+            }
+            let rad = 6;
+            if (cfg.size_col && typeof p.size_val === "number" && isFinite(p.size_val)) {
+              rad = maxS > minS ? 5 + ((p.size_val - minS) / (maxS - minS)) * 13 : 8;
+            }
+            const m = L.circleMarker([p.lat, p.lon], { radius: rad, color: "#0b1220", weight: 1, fillColor: col, fillOpacity: 0.85 });
+            const h = popupHtml(p.popup);
+            if (h) m.bindPopup(h);
+            m.addTo(grp);
+            bounds.extend([p.lat, p.lon]);
+            heatPts.push([p.lat, p.lon, (cfg.size_col && typeof p.size_val === "number" && maxS > 0) ? Math.max(0.2, p.size_val / maxS) : 0.7]);
+          });
+          grp.addTo(map);
+          overlays["จุดพิกัด (" + pts.length.toLocaleString() + ")"] = grp;
+          if (cfg.heatmap && typeof L.heatLayer === "function") {
+            overlays["Heatmap"] = L.heatLayer(heatPts, { radius: 22, blur: 16, maxZoom: 15 }).addTo(map);
+          }
+        }
+        L.control.layers(baseMaps, overlays, { collapsed: true }).addTo(map);
+        if (bounds.isValid()) map.fitBounds(bounds, { padding: [24, 24], maxZoom: 15 });
+        else map.setView([13.75, 100.5], 6);
+      });
+    }
+  <\/script>
+</body>
+</html>`;
+
+      const defaultName = buildDefaultSaveName("html").replace(/\.html$/i, "-report.html");
+      await saveTextWithDialog(defaultName, "html", reportHtml, "text/html;charset=utf-8");
     }
 
     function initNotebook() {
@@ -3190,7 +4751,8 @@
 
       cells = initialList.map((item) => ({
         id: genId(),
-        type: item.type === "markdown" ? "markdown" : "code",
+        type: item.type === "markdown" ? "markdown" : (item.type === "sql" ? "sql" : "code"),
+        sqlVar: item.sqlVar || "sql_df",
         rendered: item.type === "markdown" ? (item.rendered !== false) : false,
         code: typeof item.code === "string" ? item.code : "",
         execCount: null,
@@ -3198,6 +4760,7 @@
         lastResponse: null
       }));
       activeCellId = cells[0].id;
+      updateFileStatusUI();
       renderAllCells();
       pollSystemMetrics();
       refreshVariables();

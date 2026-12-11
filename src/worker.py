@@ -1,4 +1,5 @@
 import ast
+import base64
 import builtins
 import contextlib
 import datetime
@@ -113,9 +114,118 @@ class Markdown:
         return f"<Markdown len={len(self.data)}>"
 
 
-MAX_DISPLAY_EXPORTS = 40
+class Image:
+    """อ็อบเจกต์แสดงผลรูปภาพ PNG/JPEG/WebP ใน Cell (คล้าย IPython.display.Image)"""
+
+    def __init__(self, data=None, filename: str = None, format: str = "png"):
+        self.format = (format or "png").strip().lower()
+        if filename is not None:
+            p = pathlib.Path(filename)
+            self.data = p.read_bytes()
+            ext = p.suffix.lstrip(".").lower()
+            if ext in ("jpg", "jpeg"):
+                self.format = "jpeg"
+            elif ext in ("png", "svg", "webp", "gif"):
+                self.format = ext
+        else:
+            self.data = data
+
+    def _to_base64(self) -> str:
+        if isinstance(self.data, (bytes, bytearray, memoryview)):
+            return base64.b64encode(bytes(self.data)).decode("ascii")
+        if isinstance(self.data, str):
+            s = self.data.strip()
+            if s.startswith("data:") and "," in s:
+                return s.split(",", 1)[1]
+            return s
+        raise TypeError("Image data ต้องเป็น bytes หรือ base64 string")
+
+    def _repr_png_(self):
+        return self._to_base64() if self.format == "png" else None
+
+    def _repr_jpeg_(self):
+        return self._to_base64() if self.format in ("jpg", "jpeg") else None
+
+    def __repr__(self) -> str:
+        return f"<Image format={self.format}>"
+
+
+class SVG:
+    """อ็อบเจกต์แสดงผลภาพเวกเตอร์ SVG ใน Cell (คล้าย IPython.display.SVG)"""
+
+    def __init__(self, data=None, filename: str = None):
+        if filename is not None:
+            self.data = pathlib.Path(filename).read_text(encoding="utf-8", errors="replace")
+        else:
+            self.data = "" if data is None else str(data)
+
+    def _repr_svg_(self) -> str:
+        return self.data
+
+    def __repr__(self) -> str:
+        return f"<SVG len={len(self.data)}>"
+
+
+MAX_DISPLAY_EXPORTS = 80
 _DISPLAY_EXPORT_CACHE = {}
 _ACTIVE_DISPLAY_CTX = None
+
+
+class _StreamingTextWriter(io.TextIOBase):
+    """ดัก stdout/stderr แล้วทยอยส่ง chunk ผ่าน protocol แบบเรียลไทม์พร้อม throttle"""
+
+    def __init__(self, stream_name: str, backing_buf: io.StringIO, emit_fn):
+        self.stream_name = stream_name
+        self.backing_buf = backing_buf
+        self.emit_fn = emit_fn
+        self._pending = []
+        self._pending_len = 0
+        self._total_emitted = 0
+        self._truncated_notified = False
+        self._last_flush = time.perf_counter()
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, s):
+        if not s:
+            return 0
+        text = str(s)
+        self.backing_buf.write(text)
+        if self._total_emitted < MAX_STREAM_CHARS:
+            remaining = MAX_STREAM_CHARS - self._total_emitted
+            chunk = text[:remaining]
+            if chunk:
+                self._pending.append(chunk)
+                self._pending_len += len(chunk)
+                self._total_emitted += len(chunk)
+            if len(text) > remaining and not self._truncated_notified:
+                self._pending.append(
+                    "\n... [ตัดข้อความบางส่วนระหว่างสตรีมเพื่อป้องกันหน้าเว็บค้าง] ...\n"
+                )
+                self._truncated_notified = True
+            now = time.perf_counter()
+            if "\n" in chunk or self._pending_len >= 2048 or (now - self._last_flush) >= 0.06:
+                self.flush()
+        return len(text)
+
+    def flush(self):
+        if self._pending:
+            joined = "".join(self._pending)
+            self._pending.clear()
+            self._pending_len = 0
+            self._last_flush = time.perf_counter()
+            self.emit_fn({
+                "event": "stream",
+                "stream": self.stream_name,
+                "text": joined,
+            })
+
+    def reset_pending(self):
+        self._pending.clear()
+        self._pending_len = 0
+        self._total_emitted = 0
+        self._truncated_notified = False
 
 
 def _register_display_export(obj, key: str) -> str:
@@ -136,10 +246,16 @@ def clear_output(wait: bool = False) -> None:
     if stdout_buf is not None:
         stdout_buf.seek(0)
         stdout_buf.truncate(0)
+    stdout_writer = ctx.get("stdout_writer")
+    if stdout_writer is not None:
+        stdout_writer.reset_pending()
+    emit_fn = ctx.get("emit_fn")
+    if emit_fn is not None:
+        emit_fn({"event": "clear_output"})
 
 
 def display(*objs, max_rows: int = None) -> None:
-    """แสดงผลตาราง DataFrame, กราฟ Altair, แผนที่ MapView, HTML หรือ Markdown หลายรายการใน Cell เดียว (คล้าย Jupyter)"""
+    """แสดงผลตาราง DataFrame, กราฟ Altair, แผนที่ MapView, รูปภาพ PNG/SVG, HTML หรือ Markdown หลายรายการใน Cell เดียว"""
     ctx = _ACTIVE_DISPLAY_CTX
     if ctx is None:
         for obj in objs:
@@ -147,9 +263,14 @@ def display(*objs, max_rows: int = None) -> None:
         return
 
     stdout_buf = ctx.get("stdout_buf")
+    stdout_writer = ctx.get("stdout_writer")
+    emit_fn = ctx.get("emit_fn")
     outputs = ctx["outputs"]
     namespace = ctx["namespace"]
     exec_count = ctx["execution_count"]
+
+    if stdout_writer is not None:
+        stdout_writer.flush()
 
     if stdout_buf is not None and stdout_buf.tell() > 0:
         pending = stdout_buf.getvalue()
@@ -163,7 +284,10 @@ def display(*objs, max_rows: int = None) -> None:
         seq = ctx["seq"]
 
         if obj is None:
-            outputs.append({"kind": "text", "text": "None"})
+            item = {"kind": "text", "text": "None"}
+            outputs.append(item)
+            if emit_fn is not None:
+                emit_fn({"event": "display", "item": item})
             continue
 
         matched_var = None
@@ -190,6 +314,8 @@ def display(*objs, max_rows: int = None) -> None:
         )
         if item.get("kind") != "none":
             outputs.append(item)
+            if emit_fn is not None:
+                emit_fn({"event": "display", "item": item})
 
 
 def _install_ipython_display_shim() -> None:
@@ -201,6 +327,8 @@ def _install_ipython_display_shim() -> None:
     ipy_disp.display = display
     ipy_disp.HTML = HTML
     ipy_disp.Markdown = Markdown
+    ipy_disp.Image = Image
+    ipy_disp.SVG = SVG
     ipy_disp.clear_output = clear_output
     ipy_mod.display = ipy_disp
     sys.modules["IPython"] = ipy_mod
@@ -931,6 +1059,8 @@ PROTECTED_KEYS = {
     "display",
     "HTML",
     "Markdown",
+    "Image",
+    "SVG",
     "clear_output",
     *PRELOADED_IMPORTS.keys(),
 }
@@ -952,6 +1082,8 @@ def make_base_namespace() -> dict:
         "display": display,
         "HTML": HTML,
         "Markdown": Markdown,
+        "Image": Image,
+        "SVG": SVG,
         "clear_output": clear_output,
     }
     if pd is not None:
@@ -1185,6 +1317,63 @@ def serialize_pandas_dataframe(
     }
 
 
+def _encode_image_data(raw_val):
+    if raw_val is None:
+        return None
+    if isinstance(raw_val, (bytes, bytearray, memoryview)):
+        return base64.b64encode(bytes(raw_val)).decode("ascii")
+    if isinstance(raw_val, str):
+        s = raw_val.strip()
+        if not s:
+            return None
+        if s.startswith("data:") and "," in s:
+            return s.split(",", 1)[1]
+        return s
+    return None
+
+
+def _render_matplotlib_obj(obj):
+    cls_mod = getattr(type(obj), "__module__", "") or ""
+    if not cls_mod.startswith("matplotlib."):
+        return None
+    fig = None
+    if hasattr(obj, "savefig"):
+        fig = obj
+    elif hasattr(obj, "figure") and hasattr(obj.figure, "savefig"):
+        fig = obj.figure
+    if fig is None:
+        return None
+    try:
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=130, bbox_inches="tight")
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        return {"kind": "image", "mime": "image/png", "data": b64}
+    except Exception:
+        return None
+
+
+def _capture_matplotlib_figures(display_outputs: list, emit_fn=None) -> None:
+    plt_mod = sys.modules.get("matplotlib.pyplot")
+    if plt_mod is None:
+        return
+    try:
+        fig_nums = list(plt_mod.get_fignums())
+        if not fig_nums:
+            return
+        for fnum in fig_nums:
+            fig = plt_mod.figure(fnum)
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=130, bbox_inches="tight")
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+            item = {"kind": "image", "mime": "image/png", "data": b64}
+            display_outputs.append(item)
+            if emit_fn is not None:
+                emit_fn({"event": "display", "item": item})
+        plt_mod.close("all")
+    except Exception:
+        pass
+
+
 def serialize_result(
     obj,
     namespace: dict,
@@ -1211,6 +1400,18 @@ def serialize_result(
             "spec": sanitize_scalar(spec),
         }
 
+    if isinstance(obj, Image):
+        if obj.format == "svg":
+            svg_text = obj.data.decode("utf-8", errors="replace") if isinstance(obj.data, (bytes, bytearray)) else str(obj.data or "")
+            return {"kind": "svg", "svg": svg_text}
+        mime_map = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
+        mime = mime_map.get(obj.format, "image/png")
+        b64 = obj._to_base64()
+        return {"kind": "image", "mime": mime, "data": b64}
+
+    if isinstance(obj, SVG):
+        return {"kind": "svg", "svg": obj.data}
+
     if isinstance(obj, pl.DataFrame):
         namespace["__last_df__"] = obj
         sv = source_var or "__last_df__"
@@ -1228,13 +1429,24 @@ def serialize_result(
 
     if isinstance(obj, pl.LazyFrame):
         schema = obj.collect_schema()
+        sv = source_var or "__last_lazy__"
+        if register_export and sv.startswith("__display_"):
+            _register_display_export(obj, sv)
+        else:
+            namespace["__last_lazy__"] = obj
+        try:
+            plan_text = obj.explain(optimized=True)
+        except Exception as exc:
+            plan_text = f"(ไม่สามารถสร้าง Execution Plan ได้: {exc})"
         return {
             "kind": "lazyframe",
             "columns": list(schema.names()),
             "dtypes": [str(dt) for dt in schema.dtypes()],
+            "plan": plan_text,
+            "source_var": sv,
             "warning": (
                 "ผลลัพธ์เป็น pl.LazyFrame ซึ่งยังไม่ได้ประมวลผลจริง "
-                "กรุณาต่อท้ายด้วย .collect() (หรือ .head(100).collect()) เพื่อแสดงตารางข้อมูล"
+                "สามารถกดปุ่ม Preview 100 แถว หรือต่อท้ายด้วย .collect() เพื่อแสดงตารางข้อมูล"
             ),
         }
 
@@ -1252,6 +1464,37 @@ def serialize_result(
         if register_export and sv.startswith("__display_"):
             _register_display_export(as_df, sv)
         return serialize_pandas_dataframe(as_df, sv, preview_limit=limit)
+
+    mpl_item = _render_matplotlib_obj(obj)
+    if mpl_item is not None:
+        return mpl_item
+
+    repr_svg = getattr(obj, "_repr_svg_", None)
+    if callable(repr_svg):
+        try:
+            svg_text = repr_svg()
+            if isinstance(svg_text, str) and svg_text.strip():
+                return {"kind": "svg", "svg": svg_text}
+        except Exception:
+            pass
+
+    repr_png = getattr(obj, "_repr_png_", None)
+    if callable(repr_png):
+        try:
+            b64 = _encode_image_data(repr_png())
+            if b64:
+                return {"kind": "image", "mime": "image/png", "data": b64}
+        except Exception:
+            pass
+
+    repr_jpeg = getattr(obj, "_repr_jpeg_", None)
+    if callable(repr_jpeg):
+        try:
+            b64 = _encode_image_data(repr_jpeg())
+            if b64:
+                return {"kind": "image", "mime": "image/jpeg", "data": b64}
+        except Exception:
+            pass
 
     if isinstance(obj, Markdown):
         return {"kind": "markdown", "text": obj.data}
@@ -1283,15 +1526,133 @@ def serialize_result(
     }
 
 
-def execute_cell(code: str, namespace: dict, execution_count: int) -> dict:
+def _execute_sql_cell(
+    code: str,
+    namespace: dict,
+    execution_count: int,
+    sql_var: str = "sql_df",
+    started: float = None,
+) -> dict:
+    if started is None:
+        started = time.perf_counter()
+
+    sql_text = (code or "").strip()
+    if not sql_text:
+        return {
+            "ok": True,
+            "execution_count": execution_count,
+            "elapsed_ms": 0.0,
+            "stdout": "",
+            "stderr": "",
+            "error": None,
+            "displays": [],
+            "result": {"kind": "none"},
+            "variables": list_user_variables(namespace),
+        }
+
+    target_var = (sql_var or "sql_df").strip()
+    var_directive = re.search(r"^\s*--\s*@var\s+([A-Za-z_]\w*)\b", sql_text, flags=re.MULTILINE)
+    if var_directive:
+        target_var = var_directive.group(1)
+    if not re.match(r"^[A-Za-z_]\w*$", target_var) or target_var in PROTECTED_KEYS:
+        target_var = "sql_df"
+
+    try:
+        ctx = pl.SQLContext()
+        registered_tables = []
+        for name, val in namespace.items():
+            if name.startswith("_") or name in PROTECTED_KEYS:
+                continue
+            if isinstance(val, (pl.DataFrame, pl.LazyFrame)):
+                ctx.register(name, val)
+                registered_tables.append(name)
+            elif _is_geo_df(val):
+                try:
+                    tmp = val.copy()
+                    gcol = tmp.geometry.name
+                    tmp[gcol] = tmp[gcol].apply(lambda g: g.wkt if g is not None else None)
+                    ctx.register(name, _pandas_to_pl(pd.DataFrame(tmp)))
+                    registered_tables.append(name)
+                except Exception:
+                    pass
+            elif _is_pandas_df(val):
+                try:
+                    ctx.register(name, _pandas_to_pl(val))
+                    registered_tables.append(name)
+                except Exception:
+                    pass
+
+        res_df = ctx.execute(sql_text, eager=True)
+        namespace[target_var] = res_df
+        namespace["_"] = res_df
+        namespace["__last_df__"] = res_df
+
+        snap_key = f"__display_{execution_count}_0__{target_var}"
+        serialized = serialize_result(
+            res_df,
+            namespace,
+            source_var=snap_key,
+            register_export=True,
+        )
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        tables_label = ", ".join(registered_tables) if registered_tables else "-"
+        return {
+            "ok": True,
+            "execution_count": execution_count,
+            "elapsed_ms": elapsed_ms,
+            "stdout": f"SQL → บันทึกผลลัพธ์ลงตัวแปร '{target_var}' ({res_df.height:,} แถว × {res_df.width:,} คอลัมน์ | ตารางที่ลงทะเบียน: {tables_label})",
+            "stderr": "",
+            "error": None,
+            "displays": [],
+            "result": serialized,
+            "sql_var": target_var,
+            "variables": list_user_variables(namespace),
+        }
+    except BaseException:
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        tb_lines = traceback.format_exception(*sys.exc_info())
+        cleaned_tb = "".join([tb_lines[:1][0]] + tb_lines[2:]) if len(tb_lines) > 2 else "".join(tb_lines)
+        return {
+            "ok": False,
+            "execution_count": execution_count,
+            "elapsed_ms": elapsed_ms,
+            "stdout": "",
+            "stderr": "",
+            "error": cleaned_tb,
+            "displays": [],
+            "result": {"kind": "none"},
+            "variables": list_user_variables(namespace),
+        }
+
+
+def execute_cell(
+    code: str,
+    namespace: dict,
+    execution_count: int,
+    cell_type: str = "code",
+    sql_var: str = "sql_df",
+    stream: bool = False,
+) -> dict:
     global _ACTIVE_DISPLAY_CTX
+    started = time.perf_counter()
+
+    if (cell_type or "code").strip().lower() == "sql":
+        res = _execute_sql_cell(code, namespace, execution_count, sql_var=sql_var, started=started)
+        if stream:
+            send_json({"event": "done", "payload": res})
+        return res
+
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
     display_outputs = []
-    started = time.perf_counter()
+    emit_fn = send_json if stream else None
+    stdout_target = _StreamingTextWriter("stdout", stdout_buf, emit_fn) if stream else stdout_buf
+    stderr_target = _StreamingTextWriter("stderr", stderr_buf, emit_fn) if stream else stderr_buf
 
     _ACTIVE_DISPLAY_CTX = {
         "stdout_buf": stdout_buf,
+        "stdout_writer": stdout_target if stream else None,
+        "emit_fn": emit_fn,
         "outputs": display_outputs,
         "namespace": namespace,
         "execution_count": execution_count,
@@ -1299,7 +1660,7 @@ def execute_cell(code: str, namespace: dict, execution_count: int) -> dict:
     }
 
     try:
-        with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+        with contextlib.redirect_stdout(stdout_target), contextlib.redirect_stderr(stderr_target):
             tree = ast.parse(code, filename=f"<cell-{execution_count}>", mode="exec")
             last_expr = None
             source_var = None
@@ -1323,10 +1684,39 @@ def execute_cell(code: str, namespace: dict, execution_count: int) -> dict:
                 if result_obj is not None:
                     namespace["_"] = result_obj
 
-            serialized = serialize_result(result_obj, namespace, source_var)
+            if stream:
+                stdout_target.flush()
+                stderr_target.flush()
+
+            snap_var = None
+            reg_export = False
+            if (
+                isinstance(result_obj, (pl.DataFrame, pl.Series, pl.LazyFrame))
+                or _is_pandas_df(result_obj)
+                or (pd is not None and isinstance(result_obj, pd.Series))
+            ):
+                suffix = source_var or "result"
+                snap_var = f"__display_{execution_count}_0__{suffix}"
+                reg_export = True
+            else:
+                snap_var = source_var
+
+            serialized = serialize_result(
+                result_obj,
+                namespace,
+                source_var=snap_var,
+                register_export=reg_export,
+            )
+
+            if serialized.get("kind") != "image":
+                _capture_matplotlib_figures(display_outputs, emit_fn=emit_fn)
+
+        if stream:
+            stdout_target.flush()
+            stderr_target.flush()
 
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-        return {
+        final_payload = {
             "ok": True,
             "execution_count": execution_count,
             "elapsed_ms": elapsed_ms,
@@ -1337,11 +1727,20 @@ def execute_cell(code: str, namespace: dict, execution_count: int) -> dict:
             "result": serialized,
             "variables": list_user_variables(namespace),
         }
+        if stream:
+            send_json({"event": "done", "payload": final_payload})
+        return final_payload
     except BaseException:
+        if stream:
+            try:
+                stdout_target.flush()
+                stderr_target.flush()
+            except Exception:
+                pass
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         tb_lines = traceback.format_exception(*sys.exc_info())
         cleaned_tb = "".join([tb_lines[:1][0]] + tb_lines[2:]) if len(tb_lines) > 2 else "".join(tb_lines)
-        return {
+        final_payload = {
             "ok": False,
             "execution_count": execution_count,
             "elapsed_ms": elapsed_ms,
@@ -1352,6 +1751,9 @@ def execute_cell(code: str, namespace: dict, execution_count: int) -> dict:
             "result": {"kind": "none"},
             "variables": list_user_variables(namespace),
         }
+        if stream:
+            send_json({"event": "done", "payload": final_payload})
+        return final_payload
     finally:
         _ACTIVE_DISPLAY_CTX = None
 
@@ -2324,7 +2726,71 @@ def _find_nearest_df_var(prefix_full: str, namespace: dict):
     return None
 
 
-def get_completions(code: str, line: int, ch: int, namespace: dict) -> dict:
+_SQL_KEYWORDS = [
+    ("SELECT", "SQL keyword"), ("FROM", "SQL keyword"), ("WHERE", "SQL keyword"),
+    ("GROUP BY", "SQL keyword"), ("ORDER BY", "SQL keyword"), ("HAVING", "SQL keyword"),
+    ("LIMIT", "SQL keyword"), ("OFFSET", "SQL keyword"), ("JOIN", "SQL keyword"),
+    ("LEFT JOIN", "SQL keyword"), ("INNER JOIN", "SQL keyword"), ("RIGHT JOIN", "SQL keyword"),
+    ("FULL OUTER JOIN", "SQL keyword"), ("ON", "SQL keyword"), ("AS", "SQL keyword"),
+    ("DISTINCT", "SQL keyword"), ("WITH", "CTE keyword"), ("UNION", "SQL keyword"),
+    ("UNION ALL", "SQL keyword"), ("CASE WHEN", "SQL expr"), ("THEN", "SQL expr"),
+    ("ELSE", "SQL expr"), ("END", "SQL expr"), ("AND", "SQL op"), ("OR", "SQL op"),
+    ("NOT", "SQL op"), ("IN", "SQL op"), ("IS NULL", "SQL op"), ("IS NOT NULL", "SQL op"),
+    ("LIKE", "SQL op"), ("ILIKE", "SQL op"), ("BETWEEN", "SQL op"), ("CAST(", "SQL fn"),
+    ("COALESCE(", "SQL fn"), ("COUNT(*)", "SQL agg"), ("SUM(", "SQL agg"),
+    ("AVG(", "SQL agg"), ("MIN(", "SQL agg"), ("MAX(", "SQL agg"),
+    ("ASC", "SQL sort"), ("DESC", "SQL sort"), ("SHOW TABLES", "Polars SQL"),
+]
+
+
+def _get_sql_completions(code: str, line: int, ch: int, namespace: dict) -> dict:
+    lines = code.split("\n")
+    if line < 0 or line >= len(lines):
+        return {"ok": True, "from_ch": ch, "to_ch": ch, "items": [], "signature": None}
+    prefix_line = lines[line][:ch]
+    m = re.search(r"([A-Za-z_\u0e00-\u0e7f][\w\u0e00-\u0e7f]*)$", prefix_line)
+    typed = m.group(1) if m else ""
+
+    scored = []
+    seen = set()
+
+    for v in list_user_variables(namespace):
+        if v["type"] in ("DataFrame", "LazyFrame", "pd.DataFrame", "GeoDataFrame"):
+            rk = rank_match(v["name"], typed)
+            if rk is not None:
+                scored.append(((0, rk[0], rk[1]), {"text": v["name"], "display": v["name"], "meta": f"table · {v['detail']}"}))
+                seen.add(v["name"])
+
+    for col_item in collect_dataframe_columns(namespace, None):
+        cname = col_item["text"]
+        if cname in seen:
+            continue
+        rk = rank_match(cname, typed)
+        if rk is not None:
+            scored.append(((1, rk[0], rk[1]), col_item))
+            seen.add(cname)
+
+    for kw, meta in _SQL_KEYWORDS:
+        if kw in seen:
+            continue
+        rk = rank_match(kw, typed)
+        if rk is not None:
+            scored.append(((2, rk[0], rk[1]), {"text": kw, "display": kw, "meta": meta}))
+            seen.add(kw)
+
+    scored.sort(key=lambda p: p[0])
+    return {
+        "ok": True,
+        "from_ch": ch - len(typed),
+        "to_ch": ch,
+        "items": [p[1] for p in scored[:80]],
+        "signature": "Polars SQLContext — ใช้ชื่อตัวแปร DataFrame/LazyFrame เป็นชื่อตารางใน FROM ได้โดยตรง",
+    }
+
+
+def get_completions(code: str, line: int, ch: int, namespace: dict, cell_type: str = "code") -> dict:
+    if (cell_type or "code").strip().lower() == "sql":
+        return _get_sql_completions(code, line, ch, namespace)
     lines = code.split("\n")
     if line < 0 or line >= len(lines):
         return {"ok": True, "from_ch": ch, "to_ch": ch, "items": [], "signature": None}
@@ -2523,6 +2989,8 @@ def get_completions(code: str, line: int, ch: int, namespace: dict) -> dict:
         ("display", "fn(*objs, max_rows=None) -> แสดงผลแบบ Jupyter"),
         ("HTML", "class HTML(html_str) -> แสดงผล HTML"),
         ("Markdown", "class Markdown(md_str) -> แสดงผล Markdown"),
+        ("Image", "class Image(data, filename=) -> แสดงผลรูปภาพ PNG/JPEG"),
+        ("SVG", "class SVG(data, filename=) -> แสดงผลภาพเวกเตอร์ SVG"),
         ("clear_output", "fn(wait=False) -> ล้างผลลัพธ์ก่อนหน้าใน Cell"),
     ]
     for helper_name, meta in helpers:
@@ -2555,6 +3023,182 @@ def get_completions(code: str, line: int, ch: int, namespace: dict) -> dict:
         "items": [pair[1] for pair in scored[:80]],
         "signature": signature_hint,
     }
+
+
+# ======================== INTERACTIVE TABLE QUERY & PROFILING ========================
+
+def _resolve_dataframe_for_grid(namespace: dict, var_name: str, lazy_preview_cap: int = 5000):
+    obj = _DISPLAY_EXPORT_CACHE.get(var_name)
+    if obj is None:
+        obj = namespace.get(var_name)
+    if obj is None and var_name == "__last_lazy__":
+        obj = namespace.get("__last_lazy__")
+    if obj is None and "__last_df__" in namespace:
+        obj = namespace["__last_df__"]
+    if obj is None:
+        return None, None, f"ไม่พบข้อมูลตาราง '{var_name}' ในหน่วยความจำ (อาจถูกล้างหรือเป็นผลลัพธ์ที่เปิดจากไฟล์เดิม)"
+
+    if isinstance(obj, pl.DataFrame):
+        return obj, "Polars DataFrame", None
+    if isinstance(obj, pl.Series):
+        return obj.to_frame(), "Polars Series", None
+    if isinstance(obj, pl.LazyFrame):
+        try:
+            collected = obj.head(lazy_preview_cap).collect()
+            return collected, f"Polars LazyFrame (Preview สูงสุด {lazy_preview_cap:,} แถว)", None
+        except Exception as exc:
+            return None, None, f"ไม่สามารถ collect() LazyFrame ได้: {exc}"
+    if _is_geo_df(obj):
+        crs_info = f" ({obj.crs})" if obj.crs else ""
+        tmp = obj.copy()
+        geom_col = tmp.geometry.name
+        tmp[geom_col] = tmp[geom_col].apply(
+            lambda g: (str(g.wkt)[:72] + "..." if len(str(g.wkt)) > 72 else str(g.wkt)) if g is not None else None
+        )
+        return _pandas_to_pl(pd.DataFrame(tmp)), f"GeoDataFrame{crs_info}", None
+    if _is_pandas_df(obj):
+        return _pandas_to_pl(obj), "Pandas DataFrame", None
+    if pd is not None and isinstance(obj, pd.Series):
+        return _pandas_to_pl(obj.to_frame()), "Pandas Series", None
+    return None, None, f"ตัวแปร '{var_name}' ไม่ใช่ตารางข้อมูล"
+
+
+def query_dataframe_table(
+    namespace: dict,
+    var_name: str,
+    offset: int = 0,
+    limit: int = 100,
+    sort_col: str = None,
+    sort_desc: bool = False,
+    search: str = None,
+) -> dict:
+    df, engine_label, err = _resolve_dataframe_for_grid(namespace, var_name)
+    if err is not None:
+        return {"ok": False, "error": err}
+
+    try:
+        total_rows, total_cols = df.shape
+        lim = max(1, min(int(limit or 100), 500))
+        off = max(0, int(offset or 0))
+        work = df
+
+        needle = (search or "").strip().lower()
+        if needle and work.width > 0:
+            exprs = []
+            for col_name, dt in zip(work.columns, work.dtypes):
+                if isinstance(dt, (pl.List, pl.Struct, pl.Array, pl.Binary, pl.Object)):
+                    continue
+                exprs.append(
+                    pl.col(col_name)
+                    .cast(pl.String, strict=False)
+                    .str.to_lowercase()
+                    .str.contains(needle, literal=True)
+                    .fill_null(False)
+                )
+            if exprs:
+                work = work.filter(pl.any_horizontal(exprs))
+
+        filtered_rows = work.height
+
+        if sort_col and sort_col in work.columns:
+            try:
+                work = work.sort(sort_col, descending=bool(sort_desc), nulls_last=True)
+            except Exception as sort_exc:
+                return {"ok": False, "error": f"ไม่สามารถเรียงลำดับคอลัมน์ '{sort_col}' ได้: {sort_exc}"}
+
+        if off >= filtered_rows and filtered_rows > 0:
+            off = max(0, ((filtered_rows - 1) // lim) * lim)
+
+        page = work.slice(off, lim)
+        rows = [[sanitize_scalar(cell) for cell in row] for row in page.rows()]
+
+        return {
+            "ok": True,
+            "engine": engine_label,
+            "total_rows": total_rows,
+            "filtered_rows": filtered_rows,
+            "total_cols": total_cols,
+            "offset": off,
+            "limit": lim,
+            "columns": list(work.columns),
+            "dtypes": [str(dt) for dt in work.dtypes],
+            "rows": rows,
+            "source_var": var_name,
+        }
+    except Exception as exc:
+        return {"ok": False, "error": f"ค้นหา/เรียงข้อมูลตารางล้มเหลว: {exc}"}
+
+
+def profile_dataframe(namespace: dict, var_name: str) -> dict:
+    df, engine_label, err = _resolve_dataframe_for_grid(namespace, var_name)
+    if err is not None:
+        return {"ok": False, "error": err}
+
+    try:
+        n_rows, n_cols = df.shape
+        profiles = []
+        for col in df.columns:
+            s = df[col]
+            dt = s.dtype
+            null_count = int(s.null_count())
+            non_null = n_rows - null_count
+            null_pct = round((null_count / n_rows) * 100.0, 2) if n_rows > 0 else 0.0
+
+            try:
+                n_unique = int(s.n_unique())
+            except Exception:
+                n_unique = None
+
+            min_val = mean_val = median_val = max_val = None
+            try:
+                if dt.is_numeric():
+                    mv = s.min()
+                    xv = s.max()
+                    av = s.mean()
+                    md = s.median()
+                    min_val = round(float(mv), 4) if isinstance(mv, float) else sanitize_scalar(mv)
+                    max_val = round(float(xv), 4) if isinstance(xv, float) else sanitize_scalar(xv)
+                    mean_val = round(float(av), 4) if av is not None else None
+                    median_val = round(float(md), 4) if md is not None else None
+                elif dt.is_temporal() or dt == pl.String:
+                    min_val = sanitize_scalar(s.min())
+                    max_val = sanitize_scalar(s.max())
+            except Exception:
+                pass
+
+            sample_val = None
+            try:
+                non_null_head = s.drop_nulls().head(1)
+                if non_null_head.len() > 0:
+                    sv = sanitize_scalar(non_null_head[0])
+                    sv_str = str(sv)
+                    sample_val = sv_str if len(sv_str) <= 36 else sv_str[:33] + "..."
+            except Exception:
+                pass
+
+            profiles.append({
+                "column": col,
+                "dtype": str(dt),
+                "count": non_null,
+                "null_count": null_count,
+                "null_pct": null_pct,
+                "n_unique": n_unique,
+                "min": min_val,
+                "mean": mean_val,
+                "median": median_val,
+                "max": max_val,
+                "sample": sample_val,
+            })
+
+        return {
+            "ok": True,
+            "engine": engine_label,
+            "shape": [n_rows, n_cols],
+            "memory_human": human_bytes(estimate_object_bytes(df)),
+            "profiles": profiles,
+        }
+    except Exception as exc:
+        return {"ok": False, "error": f"สร้าง Profile ตารางล้มเหลว: {exc}"}
 
 
 # ======================== EXCEL SHEETS & EXPORT ========================
@@ -2665,7 +3309,17 @@ def main() -> None:
         try:
             if action == "run":
                 execution_count += 1
-                send_json(execute_cell(req.get("code", ""), namespace, execution_count))
+                is_stream = bool(req.get("stream", False))
+                res = execute_cell(
+                    req.get("code", ""),
+                    namespace,
+                    execution_count,
+                    cell_type=req.get("cell_type", "code"),
+                    sql_var=req.get("sql_var", "sql_df"),
+                    stream=is_stream,
+                )
+                if not is_stream:
+                    send_json(res)
             elif action == "format":
                 send_json(format_python_code(req.get("code", "")))
             elif action == "complete":
@@ -2675,8 +3329,23 @@ def main() -> None:
                         int(req.get("line", 0)),
                         int(req.get("ch", 0)),
                         namespace,
+                        cell_type=req.get("cell_type", "code"),
                     )
                 )
+            elif action == "table_query":
+                send_json(
+                    query_dataframe_table(
+                        namespace,
+                        req.get("var_name", "__last_df__"),
+                        offset=int(req.get("offset", 0)),
+                        limit=int(req.get("limit", 100)),
+                        sort_col=req.get("sort_col"),
+                        sort_desc=bool(req.get("sort_desc", False)),
+                        search=req.get("search"),
+                    )
+                )
+            elif action == "profile_df":
+                send_json(profile_dataframe(namespace, req.get("var_name", "__last_df__")))
             elif action == "variables":
                 send_json({"ok": True, "variables": list_user_variables(namespace)})
             elif action == "inspect":

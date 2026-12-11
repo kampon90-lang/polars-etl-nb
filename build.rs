@@ -40,7 +40,9 @@ fn main() {
     let out_js = assets_dir.join("codemirror.js");
 
     let css_ready = out_css.metadata().map(|m| m.len() > 1000).unwrap_or(false);
-    let js_ready = out_js.metadata().map(|m| m.len() > 1000).unwrap_or(false);
+    let js_ready = fs::read_to_string(&out_js)
+        .map(|s| s.len() > 1000 && s.contains("mode/sql/sql.min.js"))
+        .unwrap_or(false);
 
     let cm_base = "https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16";
 
@@ -63,6 +65,7 @@ fn main() {
         let js_files = [
             "codemirror.min.js",
             "mode/python/python.min.js",
+            "mode/sql/sql.min.js",
             "addon/hint/show-hint.min.js",
             "addon/edit/matchbrackets.min.js",
             "addon/edit/closebrackets.min.js",

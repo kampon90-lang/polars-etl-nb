@@ -3,30 +3,37 @@ use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Multipart, Query, State},
     http::{StatusCode, header},
-    response::{Html, IntoResponse, Response},
+    response::{
+        Html, IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
     routing::{get, post},
 };
+use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    convert::Infallible,
     env,
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
+    pin::Pin,
     process::Stdio,
     sync::{
         Arc, Mutex as StdMutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
+    task::{Context, Poll},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use sysinfo::{Pid, ProcessesToUpdate, System};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     net::TcpListener,
     process::{Child, ChildStdin, ChildStdout, Command},
-    sync::Mutex as TokioMutex,
+    sync::{Mutex as TokioMutex, mpsc},
 };
 
 const TRAILER_MAGIC: &[u8; 8] = b"PETLRT01";
@@ -197,7 +204,7 @@ mod win32_dialog {
         let title_str = match ext {
             "ipynb" => "บันทึกไฟล์ Notebook (.ipynb)\0",
             "py" => "ส่งออกเป็นไฟล์ Python Script (.py)\0",
-            "html" => "บันทึกไฟล์แผนที่ (.html)\0",
+            "html" => "บันทึกไฟล์ HTML / รายงาน (.html)\0",
             "csv" => "ส่งออกตารางเป็น CSV (.csv)\0",
             "xlsx" => "ส่งออกตารางเป็น Excel (.xlsx)\0",
             "parquet" => "ส่งออกตารางเป็น Parquet (.parquet)\0",
@@ -257,6 +264,81 @@ mod win32_dialog {
             }
         }
         None
+    }
+
+    pub fn open_notebook_dialog(initial_dir: Option<&str>) -> Option<String> {
+        const COINIT_APARTMENTTHREADED: u32 = 0x2;
+        const OFN_FILEMUSTEXIST: u32 = 0x0000_1000;
+        const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
+        const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
+        const OFN_EXPLORER: u32 = 0x0008_0000;
+
+        let filter_str = concat!(
+            "Notebook & Python (*.ipynb;*.json;*.py)\0*.ipynb;*.json;*.py\0",
+            "Jupyter Notebook (*.ipynb)\0*.ipynb\0",
+            "Python Script (*.py)\0*.py\0",
+            "All Files (*.*)\0*.*\0\0"
+        );
+        let filter_utf16: Vec<u16> = filter_str.encode_utf16().collect();
+        let title_utf16: Vec<u16> = "เปิดไฟล์ Notebook (.ipynb / .py / .json)\0"
+            .encode_utf16()
+            .collect();
+
+        let init_dir_utf16: Option<Vec<u16>> = initial_dir.map(|d| {
+            std::ffi::OsStr::new(d)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect()
+        });
+
+        let mut file_buf: Vec<u16> = vec![0u16; 4096];
+
+        unsafe {
+            let hr = CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED);
+            let should_uninit = hr == 0 || hr == 1;
+
+            let hwnd = GetForegroundWindow();
+            let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+            ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+            ofn.hwndOwner = hwnd;
+            ofn.lpstrFilter = filter_utf16.as_ptr();
+            ofn.nFilterIndex = 1;
+            ofn.lpstrFile = file_buf.as_mut_ptr();
+            ofn.nMaxFile = file_buf.len() as u32;
+            ofn.lpstrInitialDir = init_dir_utf16
+                .as_ref()
+                .map(|v| v.as_ptr())
+                .unwrap_or(ptr::null());
+            ofn.lpstrTitle = title_utf16.as_ptr();
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+
+            let accepted = GetOpenFileNameW(&mut ofn) != 0;
+            if should_uninit {
+                CoUninitialize();
+            }
+
+            if accepted {
+                let len = file_buf
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(file_buf.len());
+                let os_str = OsString::from_wide(&file_buf[..len]);
+                return Some(os_str.to_string_lossy().to_string());
+            }
+        }
+        None
+    }
+}
+
+struct SseChannelStream {
+    rx: mpsc::UnboundedReceiver<Result<Event, Infallible>>,
+}
+
+impl Stream for SseChannelStream {
+    type Item = Result<Event, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.rx.poll_recv(cx)
     }
 }
 
@@ -336,7 +418,7 @@ impl PythonWorker {
         })
     }
 
-    async fn request(&mut self, payload_obj: &Value) -> Result<Value, String> {
+    async fn send_payload(&mut self, payload_obj: &Value) -> Result<(), String> {
         let payload = serde_json::to_string(payload_obj)
             .map_err(|e| format!("แปลงคำสั่งเป็น JSON ไม่สำเร็จ: {e}"))?;
 
@@ -352,8 +434,31 @@ impl PythonWorker {
             .flush()
             .await
             .map_err(|e| format!("flush ข้อมูลไปยัง Python Worker ล้มเหลว: {e}"))?;
+        Ok(())
+    }
 
+    async fn request(&mut self, payload_obj: &Value) -> Result<Value, String> {
+        self.send_payload(payload_obj).await?;
         read_protocol_json(&mut self.stdout_lines).await
+    }
+
+    async fn request_stream<F>(&mut self, payload_obj: &Value, mut on_event: F) -> Result<(), String>
+    where
+        F: FnMut(Value),
+    {
+        self.send_payload(payload_obj).await?;
+        loop {
+            let msg = read_protocol_json(&mut self.stdout_lines).await?;
+            let is_done = match msg.get("event").and_then(|v| v.as_str()) {
+                Some("done") => true,
+                None => true,
+                _ => false,
+            };
+            on_event(msg);
+            if is_done {
+                return Ok(());
+            }
+        }
     }
 
     async fn shutdown(&mut self) {
@@ -412,6 +517,10 @@ impl AppState {
 #[derive(Deserialize)]
 struct CodeRequest {
     code: String,
+    #[serde(default)]
+    cell_type: Option<String>,
+    #[serde(default)]
+    sql_var: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -419,6 +528,38 @@ struct CompleteRequest {
     code: String,
     line: usize,
     ch: usize,
+    #[serde(default)]
+    cell_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DirectSaveFileRequest {
+    path: String,
+    content: String,
+}
+
+fn default_table_limit() -> usize {
+    100
+}
+
+#[derive(Deserialize)]
+struct TableQueryRequest {
+    var_name: String,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "default_table_limit")]
+    limit: usize,
+    #[serde(default)]
+    sort_col: Option<String>,
+    #[serde(default)]
+    sort_desc: bool,
+    #[serde(default)]
+    search: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ProfileRequest {
+    var_name: String,
 }
 
 #[derive(Deserialize)]
@@ -853,7 +994,13 @@ async fn run_handler(
     state.interrupted.store(false, Ordering::SeqCst);
 
     match state
-        .send_worker_action(json!({ "action": "run", "code": req.code }))
+        .send_worker_action(json!({
+            "action": "run",
+            "code": req.code,
+            "cell_type": req.cell_type.unwrap_or_else(|| "code".to_string()),
+            "sql_var": req.sql_var.unwrap_or_else(|| "sql_df".to_string()),
+            "stream": false
+        }))
         .await
     {
         Ok(val) => (StatusCode::OK, Json(val)),
@@ -889,6 +1036,155 @@ async fn run_handler(
                 })),
             )
         }
+    }
+}
+
+async fn run_stream_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CodeRequest>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    state.interrupted.store(false, Ordering::SeqCst);
+    let (tx, rx) = mpsc::unbounded_channel::<Result<Event, Infallible>>();
+    let payload = json!({
+        "action": "run",
+        "code": req.code,
+        "cell_type": req.cell_type.unwrap_or_else(|| "code".to_string()),
+        "sql_var": req.sql_var.unwrap_or_else(|| "sql_df".to_string()),
+        "stream": true
+    });
+
+    tokio::spawn(async move {
+        let mut guard = state.worker.lock().await;
+        if guard.is_none() {
+            match PythonWorker::spawn(&state.python_bin, &state.worker_script).await {
+                Ok(w) => {
+                    *state.active_pid.lock().unwrap() = w.pid;
+                    *guard = Some(w);
+                }
+                Err(err) => {
+                    let done_evt = json!({
+                        "event": "done",
+                        "payload": {
+                            "ok": false,
+                            "execution_count": 0,
+                            "elapsed_ms": 0.0,
+                            "stdout": "",
+                            "stderr": "",
+                            "error": err,
+                            "displays": [],
+                            "result": { "kind": "none" },
+                            "variables": []
+                        }
+                    });
+                    if let Ok(s) = serde_json::to_string(&done_evt) {
+                        let _ = tx.send(Ok(Event::default().data(s)));
+                    }
+                    return;
+                }
+            }
+        }
+
+        let tx_clone = tx.clone();
+        let stream_res = guard
+            .as_mut()
+            .unwrap()
+            .request_stream(&payload, |evt| {
+                let normalized = if evt.get("event").is_some() {
+                    evt
+                } else {
+                    json!({ "event": "done", "payload": evt })
+                };
+                if let Ok(s) = serde_json::to_string(&normalized) {
+                    let _ = tx_clone.send(Ok(Event::default().data(s)));
+                }
+            })
+            .await;
+
+        if let Err(err) = stream_res {
+            if let Some(mut dead) = guard.take() {
+                dead.shutdown().await;
+            }
+            *state.active_pid.lock().unwrap() = None;
+
+            let was_interrupted = state.interrupted.swap(false, Ordering::SeqCst);
+            if let Ok(new_w) = PythonWorker::spawn(&state.python_bin, &state.worker_script).await {
+                *state.active_pid.lock().unwrap() = new_w.pid;
+                *guard = Some(new_w);
+            }
+
+            let msg = if was_interrupted {
+                "⏹ หยุดการประมวลผลตามคำสั่งผู้ใช้ (Interrupted) — ระบบเริ่ม Kernel ใหม่ให้พร้อมใช้งานแล้ว (รัน Cell ก่อนหน้าใหม่อีกครั้งเพื่อโหลดตัวแปร)".to_string()
+            } else {
+                format!("{err}\n(ระบบได้รีเซ็ต Kernel ใหม่ให้แล้ว สามารถกดรันอีกครั้งได้ทันที)")
+            };
+
+            let done_evt = json!({
+                "event": "done",
+                "payload": {
+                    "ok": false,
+                    "execution_count": 0,
+                    "elapsed_ms": 0.0,
+                    "stdout": "",
+                    "stderr": "",
+                    "error": msg,
+                    "displays": [],
+                    "result": { "kind": "none" },
+                    "variables": []
+                }
+            });
+            if let Ok(s) = serde_json::to_string(&done_evt) {
+                let _ = tx.send(Ok(Event::default().data(s)));
+            }
+        }
+    });
+
+    Sse::new(SseChannelStream { rx }).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(15))
+            .text("ping"),
+    )
+}
+
+async fn table_query_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<TableQueryRequest>,
+) -> impl IntoResponse {
+    match state
+        .send_worker_action(json!({
+            "action": "table_query",
+            "var_name": req.var_name,
+            "offset": req.offset,
+            "limit": req.limit,
+            "sort_col": req.sort_col,
+            "sort_desc": req.sort_desc,
+            "search": req.search
+        }))
+        .await
+    {
+        Ok(val) => (StatusCode::OK, Json(val)),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err })),
+        ),
+    }
+}
+
+async fn table_profile_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ProfileRequest>,
+) -> impl IntoResponse {
+    match state
+        .send_worker_action(json!({
+            "action": "profile_df",
+            "var_name": req.var_name
+        }))
+        .await
+    {
+        Ok(val) => (StatusCode::OK, Json(val)),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err })),
+        ),
     }
 }
 
@@ -946,7 +1242,8 @@ async fn complete_handler(
             "action": "complete",
             "code": req.code,
             "line": req.line,
-            "ch": req.ch
+            "ch": req.ch,
+            "cell_type": req.cell_type.unwrap_or_else(|| "code".to_string())
         }))
         .await
     {
@@ -1433,7 +1730,7 @@ async fn pick_native_save_path(
             let prompt = match ext_for_dialog.as_str() {
                 "ipynb" => "เลือกตำแหน่งและชื่อไฟล์ Notebook (.ipynb)",
                 "py" => "เลือกตำแหน่งและชื่อไฟล์ Python Script (.py)",
-                "html" => "เลือกตำแหน่งและชื่อไฟล์แผนที่ (.html)",
+                "html" => "เลือกตำแหน่งและชื่อไฟล์ HTML / รายงาน (.html)",
                 "csv" => "เลือกตำแหน่งและชื่อไฟล์ตาราง CSV (.csv)",
                 "xlsx" => "เลือกตำแหน่งและชื่อไฟล์ตาราง Excel (.xlsx)",
                 "parquet" => "เลือกตำแหน่งและชื่อไฟล์ตาราง Parquet (.parquet)",
@@ -1511,7 +1808,7 @@ end run
                     "*.py|Python Script",
                 ),
                 "html" => (
-                    "บันทึกไฟล์แผนที่ (.html)",
+                    "บันทึกไฟล์ HTML / รายงาน (.html)",
                     "HTML File | *.html",
                     "*.html|HTML File",
                 ),
@@ -1661,6 +1958,216 @@ async fn native_save_file_handler(Json(req): Json<SaveFileRequest>) -> impl Into
             })),
         ),
         Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err })),
+        ),
+    }
+}
+
+async fn native_save_file_direct_handler(
+    Json(req): Json<DirectSaveFileRequest>,
+) -> impl IntoResponse {
+    let cleaned = clean_user_path_input(&req.path);
+    if cleaned.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "ไม่ได้ระบุตำแหน่งไฟล์สำหรับบันทึก" })),
+        );
+    }
+    let target = PathBuf::from(&cleaned);
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "error": format!("ไม่พบโฟลเดอร์ปลายทาง: {}", parent.display())
+                })),
+            );
+        }
+    }
+
+    if let Err(e) = fs::write(&target, req.content.as_bytes()) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "ok": false,
+                "error": format!("บันทึกทับไฟล์ {} ไม่สำเร็จ: {e}", target.display())
+            })),
+        );
+    }
+
+    let saved_str = strip_windows_unc(&target);
+    let file_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("notebook.ipynb")
+        .to_string();
+    let parent_dir = target.parent().map(strip_windows_unc);
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "path": saved_str,
+            "name": file_name,
+            "parent_dir": parent_dir
+        })),
+    )
+}
+
+async fn native_open_notebook_handler(body: Bytes) -> impl IntoResponse {
+    let init_dir = serde_json::from_slice::<PickFileRequest>(&body)
+        .ok()
+        .and_then(|r| r.initial_dir)
+        .map(|s| clean_user_path_input(&s))
+        .filter(|s| !s.is_empty() && Path::new(s).is_dir());
+
+    let picked = tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
+        #[cfg(windows)]
+        {
+            Ok(win32_dialog::open_notebook_dialog(init_dir.as_deref()))
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let osa = r#"
+on run argv
+    tell application "System Events"
+        activate
+        set thePrompt to "เปิดไฟล์ Notebook (.ipynb / .py / .json)"
+        if (count of argv) > 0 and (item 1 of argv) is not "" then
+            try
+                set initFolder to POSIX file (item 1 of argv) as alias
+                set chosenFile to choose file with prompt thePrompt default location initFolder
+                return POSIX path of chosenFile
+            end try
+        end if
+        set chosenFile to choose file with prompt thePrompt
+        return POSIX path of chosenFile
+    end tell
+end run
+"#;
+            let mut cmd = std::process::Command::new("osascript");
+            cmd.arg("-e").arg(osa);
+            if let Some(ref dir) = init_dir {
+                cmd.arg("--").arg(dir);
+            }
+            let output = cmd
+                .output()
+                .map_err(|e| format!("เปิด macOS Finder ไม่สำเร็จ: {e}"))?;
+            if !output.status.success() {
+                return Ok(None);
+            }
+            let path_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            Ok(if path_str.is_empty() { None } else { Some(path_str) })
+        }
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            if env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
+                return Err("NO_GUI".to_string());
+            }
+
+            let start_dir = init_dir
+                .map(|d| if d.ends_with('/') { d } else { format!("{d}/") })
+                .unwrap_or_default();
+
+            let mut zenity_cmd = std::process::Command::new("zenity");
+            zenity_cmd.args([
+                "--file-selection",
+                "--title=เปิดไฟล์ Notebook (.ipynb / .py / .json)",
+                "--file-filter=Notebook & Python | *.ipynb *.json *.py",
+                "--file-filter=All Files | *",
+            ]);
+            if !start_dir.is_empty() {
+                zenity_cmd.arg(format!("--filename={start_dir}"));
+            }
+            if let Ok(output) = zenity_cmd.output() {
+                if !output.status.success() {
+                    return Ok(None);
+                }
+                let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                return Ok(if p.is_empty() { None } else { Some(p) });
+            }
+
+            let mut kdialog_cmd = std::process::Command::new("kdialog");
+            kdialog_cmd.arg("--getopenfilename");
+            kdialog_cmd.arg(if start_dir.is_empty() { "." } else { &start_dir });
+            kdialog_cmd.arg("*.ipynb *.json *.py|Notebook & Python");
+            if let Ok(output) = kdialog_cmd.output() {
+                if !output.status.success() {
+                    return Ok(None);
+                }
+                let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                return Ok(if p.is_empty() { None } else { Some(p) });
+            }
+
+            let mut yad_cmd = std::process::Command::new("yad");
+            yad_cmd.args(["--file", "--title=เปิดไฟล์ Notebook (.ipynb / .py / .json)"]);
+            if !start_dir.is_empty() {
+                yad_cmd.arg(format!("--filename={start_dir}"));
+            }
+            if let Ok(output) = yad_cmd.output() {
+                if !output.status.success() {
+                    return Ok(None);
+                }
+                let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                return Ok(if p.is_empty() { None } else { Some(p) });
+            }
+
+            Err("NO_GUI".to_string())
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"));
+
+    match picked {
+        Ok(Ok(Some(full_path))) => {
+            let p = PathBuf::from(&full_path);
+            match fs::read_to_string(&p) {
+                Ok(content) => {
+                    let clean_path = strip_windows_unc(&p);
+                    let name = p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("notebook.ipynb")
+                        .to_string();
+                    let parent = p.parent().map(strip_windows_unc);
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "ok": true,
+                            "cancelled": false,
+                            "path": clean_path,
+                            "name": name,
+                            "parent_dir": parent,
+                            "content": content
+                        })),
+                    )
+                }
+                Err(e) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "ok": false,
+                        "error": format!("อ่านไฟล์ {} ไม่สำเร็จ: {e}", p.display())
+                    })),
+                ),
+            }
+        }
+        Ok(Ok(None)) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "cancelled": true })),
+        ),
+        Ok(Err(ref err)) if err == "NO_GUI" => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": false,
+                "fallback_browser": true,
+                "error": "ไม่พบหน้าต่าง GUI ของระบบ"
+            })),
+        ),
+        Ok(Err(err)) | Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "ok": false, "error": err })),
         ),
@@ -2049,6 +2556,9 @@ async fn main() {
         .route("/vendor/leaflet-heat.js", get(leaflet_heat_js_handler))
         .route("/api/system", get(system_status_handler))
         .route("/api/run", post(run_handler))
+        .route("/api/run-stream", post(run_stream_handler))
+        .route("/api/table/query", post(table_query_handler))
+        .route("/api/table/profile", post(table_profile_handler))
         .route("/api/interrupt", post(interrupt_handler))
         .route("/api/format", post(format_handler))
         .route("/api/complete", post(complete_handler))
@@ -2059,9 +2569,14 @@ async fn main() {
         .route("/api/reset", post(reset_handler))
         .route("/api/fs", get(fs_list_handler))
         .route("/api/pick-file", post(native_pick_file_handler))
+        .route("/api/open-notebook", post(native_open_notebook_handler))
         .route(
             "/api/save-file",
             post(native_save_file_handler).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
+        .route(
+            "/api/save-file-direct",
+            post(native_save_file_direct_handler).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route(
             "/api/upload",
