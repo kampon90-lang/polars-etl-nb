@@ -1478,19 +1478,45 @@
 
     async function exportDataFrame(varName, format) {
       if (notifyBusyIfNeeded()) return;
-      setBusyState(true, `กำลังส่งออกไฟล์ .${format}...`);
+      setBusyState(true, `กำลังเลือกตำแหน่งบันทึกไฟล์ .${format}...`);
       try {
         const res = await fetch("/api/export", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ var_name: varName || "__last_df__", format })
+          body: JSON.stringify({
+            var_name: varName || "__last_df__",
+            format,
+            initial_dir: lastSaveDir
+          })
         });
+        const contentType = (res.headers.get("content-type") || "").toLowerCase();
+
+        if (contentType.includes("application/json")) {
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            alert(data.error || "ส่งออกไฟล์ไม่สำเร็จ");
+            setBusyState(false, "ส่งออกไฟล์ล้มเหลว", "error");
+            return;
+          }
+          if (data.cancelled) {
+            setBusyState(false, "ยกเลิกการส่งออกไฟล์");
+            return;
+          }
+          if (data.parent_dir) lastSaveDir = data.parent_dir;
+          const rowInfo = typeof data.rows === "number" ? ` (${data.rows.toLocaleString()} แถว)` : "";
+          setBusyState(false, `ส่งออก ${data.name}${rowInfo} สำเร็จ`);
+          showToast(`💾 ส่งออกไฟล์สำเร็จ: ${data.path}`);
+          return;
+        }
+
         if (!res.ok) {
           const errJson = await res.json().catch(() => ({}));
           alert(errJson.error || "ส่งออกไฟล์ไม่สำเร็จ");
           setBusyState(false, "ส่งออกไฟล์ล้มเหลว", "error");
           return;
         }
+
+        // กรณี Linux Headless ไม่มี GUI -> ดาวน์โหลดผ่านเบราว์เซอร์แทน
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");

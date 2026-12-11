@@ -182,6 +182,15 @@ mod win32_dialog {
             ),
             "py" => concat!("Python Script (*.py)\0*.py\0", "All Files (*.*)\0*.*\0\0"),
             "html" => concat!("HTML File (*.html)\0*.html\0", "All Files (*.*)\0*.*\0\0"),
+            "csv" => concat!("CSV File (*.csv)\0*.csv\0", "All Files (*.*)\0*.*\0\0"),
+            "xlsx" => concat!(
+                "Excel Workbook (*.xlsx)\0*.xlsx\0",
+                "All Files (*.*)\0*.*\0\0"
+            ),
+            "parquet" => concat!(
+                "Apache Parquet (*.parquet)\0*.parquet\0",
+                "All Files (*.*)\0*.*\0\0"
+            ),
             _ => "All Files (*.*)\0*.*\0\0",
         };
         let filter_utf16: Vec<u16> = filter_str.encode_utf16().collect();
@@ -189,6 +198,9 @@ mod win32_dialog {
             "ipynb" => "บันทึกไฟล์ Notebook (.ipynb)\0",
             "py" => "ส่งออกเป็นไฟล์ Python Script (.py)\0",
             "html" => "บันทึกไฟล์แผนที่ (.html)\0",
+            "csv" => "ส่งออกตารางเป็น CSV (.csv)\0",
+            "xlsx" => "ส่งออกตารางเป็น Excel (.xlsx)\0",
+            "parquet" => "ส่งออกตารางเป็น Parquet (.parquet)\0",
             _ => "บันทึกไฟล์ (Polars ETL Notebook)\0",
         };
         let title_utf16: Vec<u16> = title_str.encode_utf16().collect();
@@ -436,6 +448,8 @@ struct SaveFileRequest {
 struct ExportRequest {
     var_name: String,
     format: String,
+    #[serde(default)]
+    initial_dir: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1376,43 +1390,39 @@ end run
     }
 }
 
-async fn native_save_file_handler(Json(req): Json<SaveFileRequest>) -> impl IntoResponse {
-    let clean_ext: String = req
-        .extension
-        .trim()
-        .trim_start_matches('.')
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_ascii_lowercase();
-
-    let default_name = {
-        let trimmed = req.default_name.trim();
-        if trimmed.is_empty() {
-            if clean_ext.is_empty() {
-                "notebook.txt".to_string()
-            } else {
-                format!("notebook.{clean_ext}")
-            }
-        } else {
-            trimmed.to_string()
+fn ensure_save_extension(chosen_path: &str, clean_ext: &str) -> PathBuf {
+    let mut final_path = PathBuf::from(chosen_path);
+    if !clean_ext.is_empty() {
+        let has_valid_ext = final_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| {
+                e.eq_ignore_ascii_case(clean_ext)
+                    || (clean_ext == "ipynb" && e.eq_ignore_ascii_case("json"))
+            })
+            .unwrap_or(false);
+        if !has_valid_ext {
+            let mut os_path = final_path.into_os_string();
+            os_path.push(".");
+            os_path.push(clean_ext);
+            final_path = PathBuf::from(os_path);
         }
-    };
+    }
+    final_path
+}
 
-    let init_dir = req
-        .initial_dir
-        .as_deref()
-        .map(clean_user_path_input)
-        .filter(|s| !s.is_empty() && Path::new(s).is_dir());
-
+async fn pick_native_save_path(
+    default_name: String,
+    clean_ext: String,
+    init_dir: Option<String>,
+) -> Result<Option<PathBuf>, String> {
     let ext_for_dialog = clean_ext.clone();
-    let name_for_dialog = default_name.clone();
 
     let picked = tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
         #[cfg(windows)]
         {
             Ok(win32_dialog::save_file_dialog(
-                &name_for_dialog,
+                &default_name,
                 &ext_for_dialog,
                 init_dir.as_deref(),
             ))
@@ -1424,6 +1434,9 @@ async fn native_save_file_handler(Json(req): Json<SaveFileRequest>) -> impl Into
                 "ipynb" => "เลือกตำแหน่งและชื่อไฟล์ Notebook (.ipynb)",
                 "py" => "เลือกตำแหน่งและชื่อไฟล์ Python Script (.py)",
                 "html" => "เลือกตำแหน่งและชื่อไฟล์แผนที่ (.html)",
+                "csv" => "เลือกตำแหน่งและชื่อไฟล์ตาราง CSV (.csv)",
+                "xlsx" => "เลือกตำแหน่งและชื่อไฟล์ตาราง Excel (.xlsx)",
+                "parquet" => "เลือกตำแหน่งและชื่อไฟล์ตาราง Parquet (.parquet)",
                 _ => "เลือกตำแหน่งและชื่อไฟล์สำหรับบันทึก",
             };
             let osa = r#"
@@ -1454,7 +1467,7 @@ end run
                 .arg(osa)
                 .arg("--")
                 .arg(prompt)
-                .arg(&name_for_dialog);
+                .arg(&default_name);
             if let Some(ref dir) = init_dir {
                 cmd.arg(dir);
             }
@@ -1480,10 +1493,10 @@ end run
 
             let start_path = match &init_dir {
                 Some(d) => Path::new(d)
-                    .join(&name_for_dialog)
+                    .join(&default_name)
                     .to_string_lossy()
                     .to_string(),
-                None => name_for_dialog.clone(),
+                None => default_name.clone(),
             };
 
             let (title, z_filter, k_filter) = match ext_for_dialog.as_str() {
@@ -1501,6 +1514,21 @@ end run
                     "บันทึกไฟล์แผนที่ (.html)",
                     "HTML File | *.html",
                     "*.html|HTML File",
+                ),
+                "csv" => (
+                    "ส่งออกตารางเป็น CSV (.csv)",
+                    "CSV File | *.csv",
+                    "*.csv|CSV File",
+                ),
+                "xlsx" => (
+                    "ส่งออกตารางเป็น Excel (.xlsx)",
+                    "Excel Workbook | *.xlsx",
+                    "*.xlsx|Excel Workbook",
+                ),
+                "parquet" => (
+                    "ส่งออกตารางเป็น Parquet (.parquet)",
+                    "Apache Parquet | *.parquet",
+                    "*.parquet|Apache Parquet",
                 ),
                 _ => ("บันทึกไฟล์", "All Files | *", "*|All Files"),
             };
@@ -1556,27 +1584,42 @@ end run
         }
     })
     .await
-    .map_err(|e| format!("Task join error: {e}"));
+    .map_err(|e| format!("Task join error: {e}"))??;
 
-    match picked {
-        Ok(Ok(Some(chosen_path))) => {
-            let mut final_path = PathBuf::from(&chosen_path);
-            if !clean_ext.is_empty() {
-                let has_valid_ext = final_path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| {
-                        e.eq_ignore_ascii_case(&clean_ext)
-                            || (clean_ext == "ipynb" && e.eq_ignore_ascii_case("json"))
-                    })
-                    .unwrap_or(false);
-                if !has_valid_ext {
-                    let mut os_path = final_path.into_os_string();
-                    os_path.push(".");
-                    os_path.push(&clean_ext);
-                    final_path = PathBuf::from(os_path);
-                }
+    Ok(picked.map(|p| ensure_save_extension(&p, &clean_ext)))
+}
+
+async fn native_save_file_handler(Json(req): Json<SaveFileRequest>) -> impl IntoResponse {
+    let clean_ext: String = req
+        .extension
+        .trim()
+        .trim_start_matches('.')
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+
+    let default_name = {
+        let trimmed = req.default_name.trim();
+        if trimmed.is_empty() {
+            if clean_ext.is_empty() {
+                "notebook.txt".to_string()
+            } else {
+                format!("notebook.{clean_ext}")
             }
+        } else {
+            trimmed.to_string()
+        }
+    };
+
+    let init_dir = req
+        .initial_dir
+        .as_deref()
+        .map(clean_user_path_input)
+        .filter(|s| !s.is_empty() && Path::new(s).is_dir());
+
+    match pick_native_save_path(default_name.clone(), clean_ext, init_dir).await {
+        Ok(Some(final_path)) => {
             if let Err(e) = fs::write(&final_path, req.content.as_bytes()) {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -1605,11 +1648,11 @@ end run
                 })),
             )
         }
-        Ok(Ok(None)) => (
+        Ok(None) => (
             StatusCode::OK,
             Json(json!({ "ok": true, "cancelled": true })),
         ),
-        Ok(Err(ref err)) if err == "NO_GUI" => (
+        Err(ref err) if err == "NO_GUI" => (
             StatusCode::OK,
             Json(json!({
                 "ok": false,
@@ -1617,7 +1660,7 @@ end run
                 "error": "ไม่พบหน้าต่าง GUI ของระบบ"
             })),
         ),
-        Ok(Err(err)) | Err(err) => (
+        Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "ok": false, "error": err })),
         ),
@@ -1722,75 +1765,140 @@ async fn export_handler(
         }
     };
 
-    let export_dir = state.runtime_dir.join("exports");
-    let _ = fs::create_dir_all(&export_dir);
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let temp_file = export_dir.join(format!("export_{stamp}.{ext}"));
+    let clean_var: String = req
+        .var_name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    let base = if clean_var.is_empty() || clean_var == "__last_df__" {
+        "polars_export".to_string()
+    } else {
+        clean_var
+    };
+    let default_name = format!("{base}.{ext}");
 
-    let worker_res = state
-        .send_worker_action(json!({
-            "action": "export",
-            "var_name": req.var_name,
-            "format": ext,
-            "out_path": temp_file.to_string_lossy()
-        }))
-        .await;
+    let init_dir = req
+        .initial_dir
+        .as_deref()
+        .map(clean_user_path_input)
+        .filter(|s| !s.is_empty() && Path::new(s).is_dir());
 
-    match worker_res {
-        Ok(val) if val.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
-            match fs::read(&temp_file) {
-                Ok(bytes) => {
-                    let _ = fs::remove_file(&temp_file);
-                    let content_type = match ext {
-                        "csv" => "text/csv; charset=utf-8",
-                        "xlsx" => {
-                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                        }
-                        _ => "application/octet-stream",
-                    };
-                    let clean_var: String = req
-                        .var_name
-                        .chars()
-                        .filter(|c| c.is_alphanumeric() || *c == '_')
-                        .collect();
-                    let base = if clean_var.is_empty() || clean_var == "__last_df__" {
-                        "polars_export".to_string()
-                    } else {
-                        clean_var
-                    };
-                    let disposition = format!("attachment; filename=\"{base}.{ext}\"");
+    match pick_native_save_path(default_name.clone(), ext.to_string(), init_dir).await {
+        Ok(Some(final_path)) => {
+            let worker_res = state
+                .send_worker_action(json!({
+                    "action": "export",
+                    "var_name": req.var_name,
+                    "format": ext,
+                    "out_path": final_path.to_string_lossy()
+                }))
+                .await;
+
+            match worker_res {
+                Ok(val) if val.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
+                    let saved_str = strip_windows_unc(&final_path);
+                    let file_name = final_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(&default_name)
+                        .to_string();
+                    let parent_dir = final_path.parent().map(strip_windows_unc);
+
                     (
                         StatusCode::OK,
-                        [
-                            (header::CONTENT_TYPE, content_type.to_string()),
-                            (header::CONTENT_DISPOSITION, disposition),
-                        ],
-                        bytes,
+                        Json(json!({
+                            "ok": true,
+                            "cancelled": false,
+                            "saved_native": true,
+                            "path": saved_str,
+                            "name": file_name,
+                            "parent_dir": parent_dir,
+                            "rows": val.get("rows").cloned().unwrap_or(Value::Null),
+                            "cols": val.get("cols").cloned().unwrap_or(Value::Null)
+                        })),
                     )
                         .into_response()
                 }
-                Err(e) => (
+                Ok(val) => (StatusCode::BAD_REQUEST, Json(val)).into_response(),
+                Err(err) => (
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "ok": false, "error": format!("อ่านไฟล์ส่งออกไม่สำเร็จ: {e}") })),
+                    Json(json!({ "ok": false, "error": err })),
                 )
                     .into_response(),
             }
         }
-        Ok(val) => {
-            let _ = fs::remove_file(&temp_file);
-            (StatusCode::BAD_REQUEST, Json(val)).into_response()
+        Ok(None) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "cancelled": true })),
+        )
+            .into_response(),
+        Err(ref err) if err == "NO_GUI" => {
+            let export_dir = state.runtime_dir.join("exports");
+            let _ = fs::create_dir_all(&export_dir);
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let temp_file = export_dir.join(format!("export_{stamp}.{ext}"));
+
+            let worker_res = state
+                .send_worker_action(json!({
+                    "action": "export",
+                    "var_name": req.var_name,
+                    "format": ext,
+                    "out_path": temp_file.to_string_lossy()
+                }))
+                .await;
+
+            match worker_res {
+                Ok(val) if val.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
+                    match fs::read(&temp_file) {
+                        Ok(bytes) => {
+                            let _ = fs::remove_file(&temp_file);
+                            let content_type = match ext {
+                                "csv" => "text/csv; charset=utf-8",
+                                "xlsx" => {
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                }
+                                _ => "application/octet-stream",
+                            };
+                            let disposition = format!("attachment; filename=\"{default_name}\"");
+                            (
+                                StatusCode::OK,
+                                [
+                                    (header::CONTENT_TYPE, content_type.to_string()),
+                                    (header::CONTENT_DISPOSITION, disposition),
+                                ],
+                                bytes,
+                            )
+                                .into_response()
+                        }
+                        Err(e) => (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({ "ok": false, "error": format!("อ่านไฟล์ส่งออกไม่สำเร็จ: {e}") })),
+                        )
+                            .into_response(),
+                    }
+                }
+                Ok(val) => {
+                    let _ = fs::remove_file(&temp_file);
+                    (StatusCode::BAD_REQUEST, Json(val)).into_response()
+                }
+                Err(err) => {
+                    let _ = fs::remove_file(&temp_file);
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "ok": false, "error": err })),
+                    )
+                        .into_response()
+                }
+            }
         }
-        Err(err) => {
-            let _ = fs::remove_file(&temp_file);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "ok": false, "error": err })),
-            )
-                .into_response()
-        }
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err })),
+        )
+            .into_response(),
     }
 }
 
