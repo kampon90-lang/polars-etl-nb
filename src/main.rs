@@ -1772,6 +1772,12 @@ async fn export_handler(
         .collect();
     let base = if clean_var.is_empty() || clean_var == "__last_df__" {
         "polars_export".to_string()
+    } else if let Some(rest) = clean_var.strip_prefix("__display_") {
+        rest.split_once("__")
+            .map(|(_, name)| name)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("polars_export")
+            .to_string()
     } else {
         clean_var
     };

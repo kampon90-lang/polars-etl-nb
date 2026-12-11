@@ -416,6 +416,24 @@
     }
     .stream-stderr { border-color: rgba(181, 132, 40, 0.45); color: #deb868; }
     .stream-error { border-color: rgba(201, 74, 74, 0.5); background: rgba(201, 74, 74, 0.07); color: #eda4a4; }
+    .rich-html-output {
+      overflow-x: auto;
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: #141518;
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      font-size: 0.86rem;
+    }
+    .rich-html-output table { border-collapse: collapse; font-size: 0.83rem; }
+    .rich-html-output th, .rich-html-output td { border: 1px solid #2b2f38; padding: 5px 10px; }
+    .rich-md-output {
+      padding: 8px 12px;
+      border-radius: 6px;
+      background: #141518;
+      border: 1px solid var(--border);
+      cursor: default;
+    }
     .lazy-warning { padding: 10px 12px; border-radius: 6px; background: rgba(181, 132, 40, 0.1); border: 1px solid rgba(181, 132, 40, 0.45); color: #deb868; font-size: 0.86rem; }
 
     .df-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.81rem; color: var(--text-muted); }
@@ -2061,8 +2079,55 @@
       return card;
     }
 
+    function renderRichItem(item) {
+      if (!item || !item.kind || item.kind === "none") return null;
+      if (item.kind === "stdout") {
+        const pre = document.createElement("pre");
+        pre.className = "stream-box";
+        pre.textContent = item.text || "";
+        return pre;
+      }
+      if (item.kind === "dataframe") {
+        return renderDataFrameTable(item);
+      }
+      if (item.kind === "lazyframe") {
+        return renderLazyFrame(item);
+      }
+      if (item.kind === "vegalite") {
+        return renderVegaLiteChart(item);
+      }
+      if (item.kind === "map") {
+        return renderLeafletMap(item);
+      }
+      if (item.kind === "markdown") {
+        const div = document.createElement("div");
+        div.className = "markdown-preview rich-md-output";
+        div.innerHTML = renderMarkdownToHtml(item.text || "");
+        return div;
+      }
+      if (item.kind === "html") {
+        const div = document.createElement("div");
+        div.className = "rich-html-output";
+        div.innerHTML = item.html || "";
+        return div;
+      }
+      if (item.kind === "text") {
+        const pre = document.createElement("pre");
+        pre.className = "stream-box";
+        pre.textContent = item.text != null ? String(item.text) : "";
+        return pre;
+      }
+      return null;
+    }
+
     function renderOutputInto(outputEl, data) {
       outputEl.innerHTML = "";
+      if (Array.isArray(data.displays)) {
+        data.displays.forEach((item) => {
+          const node = renderRichItem(item);
+          if (node) outputEl.appendChild(node);
+        });
+      }
       if (data.stdout) {
         const pre = document.createElement("pre");
         pre.className = "stream-box";
@@ -2082,20 +2147,8 @@
         outputEl.appendChild(pre);
       }
       if (data.result) {
-        if (data.result.kind === "dataframe") {
-          outputEl.appendChild(renderDataFrameTable(data.result));
-        } else if (data.result.kind === "lazyframe") {
-          outputEl.appendChild(renderLazyFrame(data.result));
-        } else if (data.result.kind === "vegalite") {
-          outputEl.appendChild(renderVegaLiteChart(data.result));
-        } else if (data.result.kind === "map") {
-          outputEl.appendChild(renderLeafletMap(data.result));
-        } else if (data.result.kind === "text") {
-          const pre = document.createElement("pre");
-          pre.className = "stream-box";
-          pre.textContent = data.result.text;
-          outputEl.appendChild(pre);
-        }
+        const node = renderRichItem(data.result);
+        if (node) outputEl.appendChild(node);
       }
     }
 

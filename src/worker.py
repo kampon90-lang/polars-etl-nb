@@ -4,6 +4,7 @@ import contextlib
 import datetime
 import decimal
 import gc
+import importlib.util
 import inspect
 import io
 import json
@@ -84,6 +85,129 @@ class MapView:
         pts = len(self.payload.get("points", []))
         layers = len(self.payload.get("geojson_layers", []))
         return f"<MapView points={pts}, geojson_layers={layers}>"
+
+
+class HTML:
+    """อ็อบเจกต์แสดงผล HTML ใน Cell (คล้าย IPython.display.HTML)"""
+
+    def __init__(self, data: str = ""):
+        self.data = "" if data is None else str(data)
+
+    def _repr_html_(self) -> str:
+        return self.data
+
+    def __repr__(self) -> str:
+        return f"<HTML len={len(self.data)}>"
+
+
+class Markdown:
+    """อ็อบเจกต์แสดงผล Markdown ใน Cell (คล้าย IPython.display.Markdown)"""
+
+    def __init__(self, data: str = ""):
+        self.data = "" if data is None else str(data)
+
+    def _repr_markdown_(self) -> str:
+        return self.data
+
+    def __repr__(self) -> str:
+        return f"<Markdown len={len(self.data)}>"
+
+
+MAX_DISPLAY_EXPORTS = 40
+_DISPLAY_EXPORT_CACHE = {}
+_ACTIVE_DISPLAY_CTX = None
+
+
+def _register_display_export(obj, key: str) -> str:
+    _DISPLAY_EXPORT_CACHE[key] = obj
+    while len(_DISPLAY_EXPORT_CACHE) > MAX_DISPLAY_EXPORTS:
+        oldest_key = next(iter(_DISPLAY_EXPORT_CACHE))
+        _DISPLAY_EXPORT_CACHE.pop(oldest_key, None)
+    return key
+
+
+def clear_output(wait: bool = False) -> None:
+    """ล้างผลลัพธ์ที่สั่ง display() หรือ print() ก่อนหน้าใน Cell ปัจจุบัน"""
+    ctx = _ACTIVE_DISPLAY_CTX
+    if ctx is None:
+        return
+    ctx["outputs"].clear()
+    stdout_buf = ctx.get("stdout_buf")
+    if stdout_buf is not None:
+        stdout_buf.seek(0)
+        stdout_buf.truncate(0)
+
+
+def display(*objs, max_rows: int = None) -> None:
+    """แสดงผลตาราง DataFrame, กราฟ Altair, แผนที่ MapView, HTML หรือ Markdown หลายรายการใน Cell เดียว (คล้าย Jupyter)"""
+    ctx = _ACTIVE_DISPLAY_CTX
+    if ctx is None:
+        for obj in objs:
+            print(repr(obj))
+        return
+
+    stdout_buf = ctx.get("stdout_buf")
+    outputs = ctx["outputs"]
+    namespace = ctx["namespace"]
+    exec_count = ctx["execution_count"]
+
+    if stdout_buf is not None and stdout_buf.tell() > 0:
+        pending = stdout_buf.getvalue()
+        stdout_buf.seek(0)
+        stdout_buf.truncate(0)
+        if pending:
+            outputs.append({"kind": "stdout", "text": clip_stream_text(pending)})
+
+    for obj in objs:
+        ctx["seq"] += 1
+        seq = ctx["seq"]
+
+        if obj is None:
+            outputs.append({"kind": "text", "text": "None"})
+            continue
+
+        matched_var = None
+        for k, v in namespace.items():
+            if not k.startswith("_") and k not in PROTECTED_KEYS and v is obj:
+                matched_var = k
+                break
+
+        export_key = None
+        if (
+            isinstance(obj, (pl.DataFrame, pl.Series, pl.LazyFrame))
+            or _is_pandas_df(obj)
+            or (pd is not None and isinstance(obj, pd.Series))
+        ):
+            suffix = matched_var or ""
+            export_key = f"__display_{exec_count}_{seq}__{suffix}"
+
+        item = serialize_result(
+            obj,
+            namespace,
+            source_var=export_key,
+            preview_limit=max_rows,
+            register_export=True,
+        )
+        if item.get("kind") != "none":
+            outputs.append(item)
+
+
+def _install_ipython_display_shim() -> None:
+    """ลงทะเบียนโมดูลจำลอง IPython.display เมื่อไม่ได้ติดตั้ง IPython เพื่อรองรับโค้ดจาก Jupyter (.ipynb)"""
+    if "IPython" in sys.modules or importlib.util.find_spec("IPython") is not None:
+        return
+    ipy_mod = types.ModuleType("IPython")
+    ipy_disp = types.ModuleType("IPython.display")
+    ipy_disp.display = display
+    ipy_disp.HTML = HTML
+    ipy_disp.Markdown = Markdown
+    ipy_disp.clear_output = clear_output
+    ipy_mod.display = ipy_disp
+    sys.modules["IPython"] = ipy_mod
+    sys.modules["IPython.display"] = ipy_disp
+
+
+_install_ipython_display_shim()
 
 
 def clip_stream_text(text: str) -> str:
@@ -804,6 +928,10 @@ PROTECTED_KEYS = {
     "epi_prevalence",
     "epi_diagnostic",
     "plot_epicurve",
+    "display",
+    "HTML",
+    "Markdown",
+    "clear_output",
     *PRELOADED_IMPORTS.keys(),
 }
 
@@ -821,6 +949,10 @@ def make_base_namespace() -> dict:
         "epi_prevalence": epi_prevalence,
         "epi_diagnostic": epi_diagnostic,
         "plot_epicurve": plot_epicurve,
+        "display": display,
+        "HTML": HTML,
+        "Markdown": Markdown,
+        "clear_output": clear_output,
     }
     if pd is not None:
         ns["pd"] = pd
@@ -998,9 +1130,14 @@ def sanitize_scalar(val):
     return str(val)
 
 
-def serialize_dataframe(df: pl.DataFrame, source_var: str = None) -> dict:
+def serialize_dataframe(
+    df: pl.DataFrame,
+    source_var: str = None,
+    preview_limit: int = PREVIEW_ROWS,
+) -> dict:
     total_rows, total_cols = df.shape
-    preview = df.head(PREVIEW_ROWS)
+    limit = max(1, int(preview_limit))
+    preview = df.head(limit)
     rows = [[sanitize_scalar(cell) for cell in row] for row in preview.rows()]
     return {
         "kind": "dataframe",
@@ -1009,15 +1146,20 @@ def serialize_dataframe(df: pl.DataFrame, source_var: str = None) -> dict:
         "columns": list(df.columns),
         "dtypes": [str(dt) for dt in df.dtypes],
         "rows": rows,
-        "truncated": total_rows > PREVIEW_ROWS,
-        "preview_limit": PREVIEW_ROWS,
+        "truncated": total_rows > limit,
+        "preview_limit": limit,
         "source_var": source_var,
     }
 
 
-def serialize_pandas_dataframe(df, source_var: str = None) -> dict:
+def serialize_pandas_dataframe(
+    df,
+    source_var: str = None,
+    preview_limit: int = PREVIEW_ROWS,
+) -> dict:
     total_rows, total_cols = df.shape
-    preview = df.head(PREVIEW_ROWS)
+    limit = max(1, int(preview_limit))
+    preview = df.head(limit)
     cols = [str(c) for c in df.columns]
     dtypes = [str(dt) for dt in df.dtypes]
     rows = []
@@ -1037,13 +1179,25 @@ def serialize_pandas_dataframe(df, source_var: str = None) -> dict:
         "columns": cols,
         "dtypes": dtypes,
         "rows": rows,
-        "truncated": total_rows > PREVIEW_ROWS,
-        "preview_limit": PREVIEW_ROWS,
+        "truncated": total_rows > limit,
+        "preview_limit": limit,
         "source_var": source_var,
     }
 
 
-def serialize_result(obj, namespace: dict, source_var: str = None) -> dict:
+def serialize_result(
+    obj,
+    namespace: dict,
+    source_var: str = None,
+    preview_limit: int = None,
+    register_export: bool = False,
+) -> dict:
+    limit = (
+        PREVIEW_ROWS
+        if (preview_limit is None or int(preview_limit) <= 0)
+        else min(int(preview_limit), 5000)
+    )
+
     if obj is None:
         return {"kind": "none"}
 
@@ -1059,12 +1213,18 @@ def serialize_result(obj, namespace: dict, source_var: str = None) -> dict:
 
     if isinstance(obj, pl.DataFrame):
         namespace["__last_df__"] = obj
-        return serialize_dataframe(obj, source_var or "__last_df__")
+        sv = source_var or "__last_df__"
+        if register_export and sv.startswith("__display_"):
+            _register_display_export(obj, sv)
+        return serialize_dataframe(obj, sv, preview_limit=limit)
 
     if isinstance(obj, pl.Series):
         as_df = obj.to_frame()
         namespace["__last_df__"] = as_df
-        return serialize_dataframe(as_df, source_var or "__last_df__")
+        sv = source_var or "__last_df__"
+        if register_export and sv.startswith("__display_"):
+            _register_display_export(as_df, sv)
+        return serialize_dataframe(as_df, sv, preview_limit=limit)
 
     if isinstance(obj, pl.LazyFrame):
         schema = obj.collect_schema()
@@ -1080,12 +1240,42 @@ def serialize_result(obj, namespace: dict, source_var: str = None) -> dict:
 
     if _is_pandas_df(obj):
         namespace["__last_df__"] = obj
-        return serialize_pandas_dataframe(obj, source_var or "__last_df__")
+        sv = source_var or "__last_df__"
+        if register_export and sv.startswith("__display_"):
+            _register_display_export(obj, sv)
+        return serialize_pandas_dataframe(obj, sv, preview_limit=limit)
 
     if pd is not None and isinstance(obj, pd.Series):
         as_df = obj.to_frame()
         namespace["__last_df__"] = as_df
-        return serialize_pandas_dataframe(as_df, source_var or "__last_df__")
+        sv = source_var or "__last_df__"
+        if register_export and sv.startswith("__display_"):
+            _register_display_export(as_df, sv)
+        return serialize_pandas_dataframe(as_df, sv, preview_limit=limit)
+
+    if isinstance(obj, Markdown):
+        return {"kind": "markdown", "text": obj.data}
+
+    repr_md = getattr(obj, "_repr_markdown_", None)
+    if callable(repr_md):
+        try:
+            md_text = repr_md()
+            if isinstance(md_text, str):
+                return {"kind": "markdown", "text": md_text}
+        except Exception:
+            pass
+
+    if isinstance(obj, HTML):
+        return {"kind": "html", "html": obj.data}
+
+    repr_html = getattr(obj, "_repr_html_", None)
+    if callable(repr_html):
+        try:
+            html_text = repr_html()
+            if isinstance(html_text, str):
+                return {"kind": "html", "html": html_text}
+        except Exception:
+            pass
 
     return {
         "kind": "text",
@@ -1094,9 +1284,19 @@ def serialize_result(obj, namespace: dict, source_var: str = None) -> dict:
 
 
 def execute_cell(code: str, namespace: dict, execution_count: int) -> dict:
+    global _ACTIVE_DISPLAY_CTX
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
+    display_outputs = []
     started = time.perf_counter()
+
+    _ACTIVE_DISPLAY_CTX = {
+        "stdout_buf": stdout_buf,
+        "outputs": display_outputs,
+        "namespace": namespace,
+        "execution_count": execution_count,
+        "seq": 0,
+    }
 
     try:
         with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
@@ -1133,6 +1333,7 @@ def execute_cell(code: str, namespace: dict, execution_count: int) -> dict:
             "stdout": clip_stream_text(stdout_buf.getvalue()),
             "stderr": clip_stream_text(stderr_buf.getvalue()),
             "error": None,
+            "displays": display_outputs,
             "result": serialized,
             "variables": list_user_variables(namespace),
         }
@@ -1147,9 +1348,12 @@ def execute_cell(code: str, namespace: dict, execution_count: int) -> dict:
             "stdout": clip_stream_text(stdout_buf.getvalue()),
             "stderr": clip_stream_text(stderr_buf.getvalue()),
             "error": cleaned_tb,
+            "displays": display_outputs,
             "result": {"kind": "none"},
             "variables": list_user_variables(namespace),
         }
+    finally:
+        _ACTIVE_DISPLAY_CTX = None
 
 
 # ======================== CODE FORMATTER (Alt + F) ========================
@@ -2316,6 +2520,10 @@ def get_completions(code: str, line: int, ch: int, namespace: dict) -> dict:
         ("epi_prevalence", "fn(cases, total, conf=0.95) -> Wilson/Exact CI"),
         ("epi_diagnostic", "fn(tp, fp, fn, tn, conf=0.95) -> Se, Sp, PPV, NPV"),
         ("plot_epicurve", "fn(df, date_col, group_col, freq='W')"),
+        ("display", "fn(*objs, max_rows=None) -> แสดงผลแบบ Jupyter"),
+        ("HTML", "class HTML(html_str) -> แสดงผล HTML"),
+        ("Markdown", "class Markdown(md_str) -> แสดงผล Markdown"),
+        ("clear_output", "fn(wait=False) -> ล้างผลลัพธ์ก่อนหน้าใน Cell"),
     ]
     for helper_name, meta in helpers:
         if helper_name not in namespace or helper_name in seen_names:
@@ -2374,6 +2582,8 @@ def get_excel_sheets(path_str: str) -> dict:
 
 def export_dataframe_to_file(namespace: dict, var_name: str, fmt: str, out_path: str) -> dict:
     obj = namespace.get(var_name)
+    if obj is None:
+        obj = _DISPLAY_EXPORT_CACHE.get(var_name)
     if obj is None and "__last_df__" in namespace:
         obj = namespace["__last_df__"]
 
@@ -2493,6 +2703,7 @@ def main() -> None:
                     gc.collect()
                 send_json({"ok": True, "variables": list_user_variables(namespace)})
             elif action == "clear_vars":
+                _DISPLAY_EXPORT_CACHE.clear()
                 namespace.clear()
                 namespace.update(make_base_namespace())
                 gc.collect()
