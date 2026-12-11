@@ -2265,13 +2265,49 @@
               }
         });
 
+        function isInsideQuotes(str) {
+          let q = null;
+          for (let i = 0; i < str.length; i++) {
+            const c = str[i];
+            if (q) {
+              if (c === "\\" && i + 1 < str.length) { i++; continue; }
+              if (c === q) q = null;
+            } else {
+              if (c === "#") break;
+              if (c === '"' || c === "'") q = c;
+            }
+          }
+          return q !== null;
+        }
+
         cm.on("focus", () => setActiveCell(cellObj.id));
         cm.on("blur", () => {
           setTimeout(() => setCellSignatureBanner(cellObj, null), 200);
         });
-        cm.on("change", () => {
+        cm.on("change", (ed, change) => {
           cellObj.code = cm.getValue();
           saveDraftToLocal();
+
+          if (isMd) return;
+          if (
+            change.origin === "setValue" ||
+            change.origin === "complete" ||
+            change.origin === "undo" ||
+            change.origin === "redo" ||
+            change.origin === "+delete" ||
+            change.origin === "paste"
+          ) {
+            return;
+          }
+
+          // ดักกรณี autoCloseBrackets แทรก "", '', () ซึ่งไม่ยิง inputRead
+          const inserted = (change.text && change.text.length === 1) ? change.text[0] : "";
+          if (inserted === '""' || inserted === "''" || inserted === "()") {
+            clearTimeout(autoHintTimer);
+            autoHintTimer = setTimeout(() => {
+              if (ed.hasFocus()) openAutocompletePopup(ed, cellObj, false);
+            }, 50);
+          }
         });
 
         if (!isMd) {
@@ -2284,21 +2320,25 @@
             const isTriggerSymbol =
               typedChar === "." ||
               typedChar === '"' ||
+              typedChar === '""' ||
               typedChar === "'" ||
+              typedChar === "''" ||
               typedChar === "(" ||
+              typedChar === "()" ||
               typedChar === ",";
 
             if (ed.state.completionActive && !isTriggerSymbol) return;
 
             clearTimeout(autoHintTimer);
+            const inQuotes = isInsideQuotes(linePrefix);
             const isTypingIdentifier =
               /\.[A-Za-z_]\w*$/.test(linePrefix) ||
               /[A-Za-z_\u0e00-\u0e7f][\w\u0e00-\u0e7f]+$/.test(linePrefix);
 
             if (isTriggerSymbol) {
               autoHintTimer = setTimeout(() => openAutocompletePopup(ed, cellObj, false), 45);
-            } else if (isTypingIdentifier) {
-              autoHintTimer = setTimeout(() => openAutocompletePopup(ed, cellObj, false), 90);
+            } else if (inQuotes || isTypingIdentifier) {
+              autoHintTimer = setTimeout(() => openAutocompletePopup(ed, cellObj, false), 70);
             }
           });
         }
@@ -3089,3 +3129,4 @@
   </script>
 </body>
 </html>
+```[cite: 5]
