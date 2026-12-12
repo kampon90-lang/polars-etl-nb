@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Polars ETL Notebook</title>
+  <link rel="stylesheet" href="/assets/codemirror.css" />
+  <link rel="stylesheet" href="/vendor/leaflet.css" />
+  <script src="/assets/codemirror.js"></script>
+  <script src="/vendor/vega.js"></script>
+  <script src="/vendor/vega-lite.js"></script>
+  <script src="/vendor/vega-embed.js"></script>
+  <script src="/vendor/leaflet.js"></script>
+  <script src="/vendor/leaflet-heat.js"></script>
+  <link rel="stylesheet" href="/assets/app.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand">
+        <h1>Polars ETL Notebook</h1>
+        <span id="kernelPill" class="pill">
+          <span class="status-dot"></span>
+          <span id="kernelStatusText">พร้อมทำงาน</span>
+        </span>
+        <span id="fileStatusPill" class="pill" title="ไฟล์ Notebook ปัจจุบัน (กด Ctrl+S เพื่อบันทึก)">📄 Untitled</span>
+        <span id="queuePill" class="pill" style="display:none;">📋 คิวรัน: <span id="queueCountText">0</span></span>
+      </div>
+      <div class="metrics-bar">
+        <span class="pill" id="cpuMetric">CPU: --</span>
+        <span class="pill" id="ramMetric">System RAM: --</span>
+        <span class="pill" id="kernelRamMetric">Kernel RAM: --</span>
+      </div>
+    </div>
+
+    <div class="topbar-row">
+      <div class="toolbar">
+        <button onclick="addCell('', 'code')">+ Code</button>
+        <button onclick="addCell('', 'sql')" title="เพิ่ม SQL Cell ที่คิวรี DataFrame/LazyFrame ด้วย Polars SQLContext">+ SQL</button>
+        <button onclick="addCell('', 'markdown')">+ Markdown</button>
+        <button class="primary" id="btnRunAll" onclick="runAllCells()">▶ Run All</button>
+        <button id="btnRestartRunAll" onclick="restartAndRunAll()" title="รีเซ็ต Kernel แล้วรันทุก Cell ใหม่ตั้งแต่ต้น">↻▶ Restart &amp; Run All</button>
+        <button class="warn" id="btnStop" onclick="interruptKernel()" disabled>⏹ Stop</button>
+        <button onclick="clearAllOutputs()" title="ล้างเฉพาะผลลัพธ์ของทุก Cell (เก็บโค้ดและตัวแปรไว้)">🧹 Clear Outputs</button>
+        <button id="btnCollapseAll" onclick="toggleCollapseAllCells()" title="ย่อหรือขยายทุก Cell ทั้งหมด">⊟ ย่อทั้งหมด</button>
+        <button onclick="formatActiveCell()" title="จัดรูปแบบโค้ด PEP8 (Alt + F)">✨ Format (Alt+F)</button>
+        <span class="divider"></span>
+        <button class="subtle-highlight" onclick="openLoaderModal()">📥 โหลดไฟล์ข้อมูล</button>
+        <span class="divider"></span>
+        <button class="success-btn" onclick="saveCurrentNotebook(false)" title="บันทึกทับไฟล์เดิมทันที (Ctrl + S)">💾 Save</button>
+        <button onclick="saveIpynb(true)" title="บันทึกเป็นไฟล์ .ipynb ใหม่ (Ctrl + Shift + S)">Save As .ipynb</button>
+        <button onclick="openReportModal()" title="ส่งออกเป็นไฟล์รายงาน Standalone HTML (ซ่อนโค้ด / พิมพ์เป็น PDF ได้)">📄 Export Report</button>
+        <button onclick="exportPyScript()">🐍 Export .py</button>
+        <button onclick="openNotebookSmart()">📂 Open</button>
+        <input id="nbFileInput" type="file" accept=".ipynb,.json,.py" style="display:none" onchange="loadNotebookFile(event)" />
+      </div>
+      <div class="toolbar">
+        <div class="zoom-group" title="ย่อ/ขยายขนาดส่วน Cell (Alt + - / Alt + + / Alt + 0)">
+          <button id="btnZoomOut" onclick="adjustCellZoom(-0.1)" title="Zoom Out ลดขนาด Cell (Alt + -)">🔍−</button>
+          <button id="btnZoomReset" class="zoom-pct" onclick="resetCellZoom()" title="รีเซ็ตขนาดเป็น 100% (Alt + 0)"><span id="cellZoomLabel">100%</span></button>
+          <button id="btnZoomIn" onclick="adjustCellZoom(0.1)" title="Zoom In ขยายขนาด Cell (Alt + +)">🔍+</button>
+        </div>
+        <button onclick="toggleVarSidebar()">📊 Variables (<span id="varCountBadge">0</span>)</button>
+        <button class="danger" onclick="resetKernel()">↻ Restart Kernel</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="workspaceGrid" class="workspace">
+    <section class="cells-column">
+      <div id="notebookCells" style="display:flex;flex-direction:column;gap:16px;"></div>
+      <div class="footer-add">
+        <button onclick="addCell('', 'code')">+ เพิ่ม Code Cell</button>
+        <button onclick="addCell('', 'sql')">+ เพิ่ม SQL Cell</button>
+        <button onclick="addCell('', 'markdown')">+ เพิ่ม Markdown Cell</button>
+      </div>
+    </section>
+
+    <aside class="var-sidebar">
+      <div class="sidebar-header">
+        <h2>Variables Explorer</h2>
+        <div style="display:flex;gap:4px;">
+          <button onclick="refreshVariables()" title="รีเฟรชรายการตัวแปร">↻</button>
+          <button class="danger" onclick="clearAllVariables()" title="ล้างตัวแปรทั้งหมดเพื่อคืน RAM">🧹 ล้างทั้งหมด</button>
+        </div>
+      </div>
+      <div id="varListContainer" class="var-list">
+        <div class="var-empty">ยังไม่มีตัวแปรในหน่วยความจำ<br/>ลองรัน Cell เพื่อสร้าง DataFrame</div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Modal 1: Data Loader -->
+  <div id="loaderModal" class="modal-backdrop" onclick="if(event.target===this)closeLoaderModal()">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>📥 เลือกและตั้งค่าไฟล์ข้อมูลเข้าสู่ Polars / GeoPandas (CSV / Excel / Parquet / JSON / SHP)</h3>
+        <button onclick="closeLoaderModal()">✕ ปิด</button>
+      </div>
+      <div class="modal-body">
+        <div class="file-target-box">
+          <label style="font-size:0.84rem;font-weight:600;color:#e2e4e9;">1. เลือกไฟล์ข้อมูล (กดปุ่ม Browse เพื่อเปิดหน้าต่างหาไฟล์ในเครื่อง):</label>
+          <div class="file-target-row">
+            <input id="selectedFilePath" type="text" style="color:#adc6de;" placeholder="กดปุ่ม Browse เลือกไฟล์... หรือวาง Path ไฟล์ที่นี่" oninput="onManualFilePathInput(this.value)" />
+            <button class="primary" id="btnNativePick" onclick="pickNativeFile()">📂 Browse เลือกไฟล์...</button>
+            <button onclick="document.getElementById('dataUploadInput').click()" title="อัปโหลดสำเนาไฟล์เข้าโฟลเดอร์ workspace_data">⬆️ อัปโหลดไฟล์</button>
+            <input id="dataUploadInput" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls,.parquet,.pq,.json,.ndjson,.jsonl,.shp,.geojson,.gpkg" style="display:none" onchange="handleFileUpload(this.files[0])" />
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <div style="font-size:0.79rem;color:var(--text-muted);">หรือคลิกสำรวจโฟลเดอร์ด้านล่างเพื่อเลือกไฟล์:</div>
+          <div id="fsShortcuts" class="shortcut-row"></div>
+          <div class="fs-path-bar">
+            <button onclick="browseParentDir()">⬆ โฟลเดอร์แม่</button>
+            <input id="fsCurrentPath" type="text" placeholder="ระบุ Path โฟลเดอร์เพื่อดูรายการไฟล์..." onkeydown="if(event.key==='Enter')browseDir(this.value)" />
+            <button onclick="browseDir(document.getElementById('fsCurrentPath').value)">🔍 ไปยังโฟลเดอร์</button>
+            <button id="btnPathBarBrowse" onclick="pickNativeFile()">📂 Browse...</button>
+          </div>
+          <div id="fsEntriesList" class="fs-list"></div>
+        </div>
+
+        <div style="font-size:0.84rem;font-weight:600;color:#e2e4e9;margin-top:2px;">2. ตั้งค่าการอ่านไฟล์:</div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label>ชื่อตัวแปรใน Python</label>
+            <input id="loaderVarName" type="text" value="df" />
+          </div>
+          <div class="form-field" id="execModeField">
+            <label>โหมดการประมวลผล</label>
+            <select id="loaderExecMode">
+              <option value="eager">DataFrame ปกติ (read_*)</option>
+              <option value="lazy">LazyFrame ประหยัด RAM (scan_*)</option>
+            </select>
+          </div>
+          <div class="form-field" id="csvSepField">
+            <label>ตัวคั่น CSV (Separator)</label>
+            <select id="loaderCsvSep">
+              <option value=",">จุลภาค , (Comma)</option>
+              <option value="|">ไปป์ | (Pipe)</option>
+              <option value="TAB">แท็บ \t (Tab / TSV)</option>
+              <option value=";">อัฒภาค ; (Semicolon)</option>
+            </select>
+          </div>
+          <div class="form-field" id="csvEncField">
+            <label>รหัสภาษา CSV (Encoding)</label>
+            <select id="loaderCsvEnc">
+              <option value="utf8">UTF-8 (มาตรฐาน)</option>
+              <option value="utf8-lossy">UTF-8 Lossy (ข้ามอักขระเสีย)</option>
+              <option value="cp874">CP874 / TIS-620 (ภาษาไทยระบบเก่า)</option>
+            </select>
+          </div>
+          <div class="form-field" id="csvSchemaField">
+            <label>โหมดตรวจชนิดข้อมูล CSV</label>
+            <select id="loaderCsvSchema">
+              <option value="full">สแกนละเอียด 100,000 แถว (แนะนำ)</option>
+              <option value="safe_str">ข้อความล้วน + ตัดช่องว่าง (ไม่พัง 100%)</option>
+              <option value="ignore_err">ข้ามค่าผิดชนิด (ignore_errors=True)</option>
+              <option value="default">มาตรฐาน Polars (100 แถวแรก)</option>
+            </select>
+          </div>
+          <div class="form-field" id="excelSheetField" style="display:none;">
+            <label>เลือก Sheet (Excel)</label>
+            <select id="loaderExcelSheet"></select>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;border-top:1px solid var(--border);">
+          <button onclick="insertLoaderCode(false)">+ แทรกเฉพาะโค้ดลง Cell</button>
+          <button class="success-btn" onclick="insertLoaderCode(true)">▶ โหลดเข้า Cell และรันทันที</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: Variable Inspector -->
+  <div id="inspectModal" class="modal-backdrop" onclick="if(event.target===this)closeInspectModal()">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="inspectModalTitle">ตัวอย่างข้อมูลตัวแปร</h3>
+        <button onclick="closeInspectModal()">✕ ปิด</button>
+      </div>
+      <div id="inspectModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Export Standalone HTML Report -->
+  <div id="reportModal" class="modal-backdrop" onclick="if(event.target===this)closeReportModal()">
+    <div class="modal" style="max-width: 540px;">
+      <div class="modal-header">
+        <h3>📄 ส่งออกรายงาน Standalone HTML Report (เปิดดู / พิมพ์ PDF ออฟไลน์)</h3>
+        <button onclick="closeReportModal()">✕ ปิด</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label>หัวเรื่องรายงาน (Report Title)</label>
+          <input id="reportTitleInput" type="text" value="รายงานการวิเคราะห์ข้อมูล — Polars ETL Notebook" />
+        </div>
+        <div class="form-field">
+          <label>ธีมสีของรายงาน</label>
+          <select id="reportThemeSelect">
+            <option value="light">Light Theme (อ่านง่าย เหมาะสำหรับส่งผู้บริหาร / พิมพ์เป็น PDF)</option>
+            <option value="dark">Dark Theme (โทนสีเดียวกับหน้าจอ Notebook)</option>
+          </select>
+        </div>
+        <label class="checkbox-row">
+          <input id="reportIncludeCode" type="checkbox" />
+          <span>แสดงช่องโค้ด Python / SQL ในรายงานด้วย</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="reportIncludeStreams" type="checkbox" checked />
+          <span>รวมข้อความจาก print() และผลลัพธ์ข้อความ (stdout)</span>
+        </label>
+        <div style="font-size:0.78rem;color:var(--text-muted);line-height:1.5;">
+          รายงานจะรวม Markdown, ตารางข้อมูล, รูปภาพ PNG/SVG, กราฟ Interactive (Vega-Lite) และแผนที่ (Leaflet) ไว้ในไฟล์ <code>.html</code> เดียว เปิดได้ทันทีโดยไม่ต้องติดตั้งโปรแกรมเพิ่ม
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px;border-top:1px solid var(--border);">
+          <button onclick="closeReportModal()">ยกเลิก</button>
+          <button class="primary" onclick="exportNotebookReportHtml()">⬇ สร้างและบันทึกรายงาน (.html)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastNotice" class="toast-notice"></div>
+
+  <script>window.__NB_SESSION_TOKEN__ = "%%NB_SESSION_TOKEN%%";</script>
+  <script src="/assets/core.js"></script>
+  <script src="/assets/renderers.js"></script>
+  <script src="/assets/cells.js"></script>
+  <script src="/assets/loader.js"></script>
+  <script src="/assets/notebook_io.js"></script>
+  <script src="/assets/report.js"></script>
+</body>
+</html>
