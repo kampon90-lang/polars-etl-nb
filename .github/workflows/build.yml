@@ -71,6 +71,18 @@ jobs:
         run: |
           ./scripts/setup_runtime.sh --force-runtime
 
+      - name: Run Python worker unit tests
+        run: python3 -m unittest discover -s tests -v
+        if: runner.os != 'Windows'
+
+      - name: Run Python worker unit tests (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: python -m unittest discover -s tests -v
+
+      - name: Run Rust unit tests
+        run: cargo test
+
       - name: Build Rust release binary
         run: cargo build --release
 
