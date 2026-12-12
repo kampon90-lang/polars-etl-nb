@@ -37,6 +37,7 @@ from nb_worker.state import pl, send_json, start_interrupt_watcher
 from nb_worker.table_export import (
     export_dataframe_to_file,
     get_excel_sheets,
+    preview_data_file,
     profile_dataframe,
     query_dataframe_table,
 )
@@ -131,17 +132,32 @@ def main() -> None:
             elif action == "delete_var":
                 vname = req.get("name", "")
                 if vname in namespace and vname not in PROTECTED_KEYS:
-                    del namespace[vname]
+                    deleted_obj = namespace.pop(vname, None)
+                    state.evict_display_exports_for_var(vname, deleted_obj)
+                    for ref_key in ("__last_df__", "__last_lazy__", "_"):
+                        if namespace.get(ref_key) is deleted_obj:
+                            namespace.pop(ref_key, None)
+                    del deleted_obj
                     gc.collect()
                 send_json({"ok": True, "variables": list_user_variables(namespace)})
             elif action == "clear_vars":
-                state.DISPLAY_EXPORT_CACHE.clear()
+                state.clear_display_exports()
                 namespace.clear()
                 namespace.update(make_base_namespace())
                 gc.collect()
                 send_json({"ok": True, "variables": list_user_variables(namespace)})
             elif action == "excel_sheets":
                 send_json(get_excel_sheets(req.get("path", "")))
+            elif action == "preview_file":
+                send_json(
+                    preview_data_file(
+                        req.get("path", ""),
+                        separator=req.get("separator", ","),
+                        encoding=req.get("encoding", "utf8"),
+                        sheet_name=req.get("sheet_name"),
+                        limit=int(req.get("limit", 5)),
+                    )
+                )
             elif action == "export":
                 send_json(
                     export_dataframe_to_file(
