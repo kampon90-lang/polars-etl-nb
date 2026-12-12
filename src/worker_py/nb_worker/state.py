@@ -53,10 +53,12 @@ PROTO_PREFIX = "__NB_JSON__:"
 PREVIEW_ROWS = 100
 MAX_STREAM_CHARS = 150_000
 MAX_DISPLAY_EXPORTS = 80
+MAX_DISPLAY_EXPORT_BYTES = 512 * 1024 * 1024  # 512 MB cap for cached table snapshots
 
 # Shared mutable state (access via state.<attr> across modules)
 PROTO_OUT = sys.stdout
 DISPLAY_EXPORT_CACHE = {}
+DISPLAY_EXPORT_META = {}  # key -> {"bytes": int, "var_name": str}
 ACTIVE_DISPLAY_CTX = None
 IS_EXECUTING = False
 
@@ -74,12 +76,61 @@ def send_json(payload: dict) -> None:
     PROTO_OUT.flush()
 
 
+def _extract_var_from_display_key(key: str) -> str:
+    if key.startswith("__display_") and "__" in key[len("__display_"):]:
+        return key[len("__display_"):].split("__", 1)[1]
+    return ""
+
+
+def _cached_export_total_bytes() -> int:
+    return sum(meta.get("bytes", 0) for meta in DISPLAY_EXPORT_META.values())
+
+
 def register_display_export(obj, key: str) -> str:
+    var_name = _extract_var_from_display_key(key)
+    # Re-running the same variable replaces its previous snapshot instead of leaking duplicate copies
+    if var_name and var_name not in ("result", ""):
+        stale_keys = [
+            k for k, meta in DISPLAY_EXPORT_META.items()
+            if k != key and meta.get("var_name") == var_name
+        ]
+        for sk in stale_keys:
+            DISPLAY_EXPORT_CACHE.pop(sk, None)
+            DISPLAY_EXPORT_META.pop(sk, None)
+
+    obj_bytes = estimate_object_bytes(obj)
     DISPLAY_EXPORT_CACHE[key] = obj
-    while len(DISPLAY_EXPORT_CACHE) > MAX_DISPLAY_EXPORTS:
+    DISPLAY_EXPORT_META[key] = {"bytes": obj_bytes, "var_name": var_name}
+
+    while len(DISPLAY_EXPORT_CACHE) > 1 and (
+        len(DISPLAY_EXPORT_CACHE) > MAX_DISPLAY_EXPORTS
+        or _cached_export_total_bytes() > MAX_DISPLAY_EXPORT_BYTES
+    ):
         oldest_key = next(iter(DISPLAY_EXPORT_CACHE))
+        if oldest_key == key:
+            break
         DISPLAY_EXPORT_CACHE.pop(oldest_key, None)
+        DISPLAY_EXPORT_META.pop(oldest_key, None)
     return key
+
+
+def evict_display_exports_for_var(var_name: str, deleted_obj=None) -> int:
+    removed = 0
+    for k in list(DISPLAY_EXPORT_CACHE.keys()):
+        meta = DISPLAY_EXPORT_META.get(k, {})
+        obj = DISPLAY_EXPORT_CACHE.get(k)
+        if (var_name and meta.get("var_name") == var_name) or (
+            deleted_obj is not None and obj is deleted_obj
+        ):
+            DISPLAY_EXPORT_CACHE.pop(k, None)
+            DISPLAY_EXPORT_META.pop(k, None)
+            removed += 1
+    return removed
+
+
+def clear_display_exports() -> None:
+    DISPLAY_EXPORT_CACHE.clear()
+    DISPLAY_EXPORT_META.clear()
 
 
 def cleanup_interrupt_file() -> None:
