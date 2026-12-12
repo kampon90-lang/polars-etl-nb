@@ -1,4 +1,5 @@
 import datetime
+import glob
 import pathlib
 
 from . import state
@@ -7,11 +8,16 @@ from .state import (
     _is_pandas_df,
     _pandas_to_pl,
     estimate_object_bytes,
+    gpd,
     human_bytes,
     pd,
     pl,
+    read_csv_encoded,
     sanitize_scalar,
 )
+
+EXCEL_MAX_DATA_ROWS = 1_048_575
+EXCEL_MAX_COLS = 16_384
 
 # ======================== INTERACTIVE TABLE QUERY & PROFILING ========================
 
@@ -248,23 +254,50 @@ def export_dataframe_to_file(namespace: dict, var_name: str, fmt: str, out_path:
         elif fmt == "parquet":
             df.write_parquet(out_path)
         elif fmt == "xlsx":
-            import openpyxl
+            if df.height > EXCEL_MAX_DATA_ROWS:
+                return {
+                    "ok": False,
+                    "error": (
+                        f"ตารางมี {df.height:,} แถว เกินขีดจำกัดของ Excel (.xlsx สูงสุด {EXCEL_MAX_DATA_ROWS:,} แถว) "
+                        "แนะนำให้ส่งออกเป็น CSV หรือ Parquet แทนครับ"
+                    ),
+                }
+            if df.width > EXCEL_MAX_COLS:
+                return {
+                    "ok": False,
+                    "error": (
+                        f"ตารางมี {df.width:,} คอลัมน์ เกินขีดจำกัดของ Excel (.xlsx สูงสุด {EXCEL_MAX_COLS:,} คอลัมน์)"
+                    ),
+                }
 
-            wb = openpyxl.Workbook(write_only=True)
-            ws = wb.create_sheet(title="Data")
-            ws.append(list(df.columns))
-            for row in df.rows():
-                ws.append([
-                    val.replace(tzinfo=None)
-                    if isinstance(val, datetime.datetime) and val.tzinfo is not None
-                    else val.isoformat()
-                    if isinstance(val, datetime.time) and hasattr(val, "isoformat")
-                    else str(val)
-                    if isinstance(val, (list, dict, datetime.timedelta))
-                    else val
-                    for val in row
-                ])
-            wb.save(out_path)
+            used_fast_writer = False
+            try:
+                import xlsxwriter  # noqa: F401
+
+                df.write_excel(out_path, worksheet="Data")
+                used_fast_writer = True
+            except Exception:
+                used_fast_writer = False
+
+            if not used_fast_writer:
+                import openpyxl
+
+                wb = openpyxl.Workbook(write_only=True)
+                ws = wb.create_sheet(title="Data")
+                ws.append(list(df.columns))
+                row_iter = df.iter_rows() if hasattr(df, "iter_rows") else df.rows()
+                for row in row_iter:
+                    ws.append([
+                        val.replace(tzinfo=None)
+                        if isinstance(val, datetime.datetime) and val.tzinfo is not None
+                        else val.isoformat()
+                        if isinstance(val, datetime.time) and hasattr(val, "isoformat")
+                        else str(val)
+                        if isinstance(val, (list, dict, datetime.timedelta))
+                        else val
+                        for val in row
+                    ])
+                wb.save(out_path)
         else:
             return {"ok": False, "error": f"ไม่รองรับรูปแบบไฟล์ส่งออก: {fmt}"}
 
@@ -273,3 +306,103 @@ def export_dataframe_to_file(namespace: dict, var_name: str, fmt: str, out_path:
         return {"ok": False, "error": f"ส่งออกไฟล์ล้มเหลว: {exc}"}
 
 
+def preview_data_file(
+    path_str: str,
+    separator: str = ",",
+    encoding: str = "utf8",
+    sheet_name: str = None,
+    limit: int = 5,
+) -> dict:
+    """อ่านตัวอย่าง 5 แถวแรกและ Schema ของไฟล์ข้อมูล (รองรับ Glob เช่น *.csv, *.parquet)"""
+    raw_path = (path_str or "").strip().strip('"').strip("'")
+    if not raw_path:
+        return {"ok": False, "error": "กรุณาระบุพาธไฟล์ข้อมูล"}
+
+    lim = max(1, min(int(limit or 5), 50))
+    is_glob = any(ch in raw_path for ch in ("*", "?", "["))
+    matched_files = []
+    if is_glob:
+        matched_files = sorted(glob.glob(raw_path, recursive=True))
+        if not matched_files:
+            return {"ok": False, "error": f"ไม่พบไฟล์ที่ตรงรูปแบบ Glob: {raw_path}"}
+        sample_path = matched_files[0]
+    else:
+        p = pathlib.Path(raw_path)
+        if not p.exists():
+            return {"ok": False, "error": f"ไม่พบไฟล์: {raw_path}"}
+        sample_path = str(p)
+        matched_files = [sample_path]
+
+    lower = sample_path.lower()
+    sep = "\t" if separator == "TAB" else (separator or ",")
+
+    try:
+        if lower.endswith((".shp", ".geojson", ".gpkg")):
+            if gpd is None:
+                return {"ok": False, "error": "ไม่พบไลบรารี geopandas สำหรับพรีวิวไฟล์ GIS"}
+            gdf = gpd.read_file(sample_path, rows=lim)
+            cols = [str(c) for c in gdf.columns]
+            dtypes = [str(dt) for dt in gdf.dtypes]
+            rows = []
+            for row in gdf.head(lim).itertuples(index=False, name=None):
+                rows.append([sanitize_scalar(v) for v in row])
+            crs_label = f" ({gdf.crs})" if gdf.crs else ""
+            return {
+                "ok": True,
+                "engine": f"GeoDataFrame Preview{crs_label}",
+                "matched_count": len(matched_files),
+                "sample_file": pathlib.Path(sample_path).name,
+                "columns": cols,
+                "dtypes": dtypes,
+                "rows": rows,
+            }
+
+        if lower.endswith((".csv", ".tsv", ".txt")):
+            if encoding == "cp874":
+                df = read_csv_encoded(
+                    sample_path,
+                    encoding="cp874",
+                    separator=sep,
+                    n_rows=lim,
+                    ignore_errors=True,
+                )
+            else:
+                enc_arg = "utf8-lossy" if encoding == "utf8-lossy" else "utf8"
+                df = pl.read_csv(
+                    sample_path,
+                    separator=sep,
+                    encoding=enc_arg,
+                    n_rows=lim,
+                    ignore_errors=True,
+                )
+            engine = "CSV Preview"
+        elif lower.endswith((".xlsx", ".xls")):
+            kwargs = {}
+            if sheet_name:
+                kwargs["sheet_name"] = sheet_name
+            df = pl.read_excel(sample_path, **kwargs).head(lim)
+            engine = "Excel Preview"
+        elif lower.endswith((".parquet", ".pq")):
+            df = pl.scan_parquet(sample_path).head(lim).collect()
+            engine = "Parquet Preview"
+        elif lower.endswith((".ndjson", ".jsonl")):
+            df = pl.scan_ndjson(sample_path).head(lim).collect()
+            engine = "NDJSON Preview"
+        elif lower.endswith(".json"):
+            df = pl.read_json(sample_path).head(lim)
+            engine = "JSON Preview"
+        else:
+            return {"ok": False, "error": f"ไม่รองรับการพรีวิวไฟล์นามสกุลนี้: {pathlib.Path(sample_path).name}"}
+
+        rows = [[sanitize_scalar(v) for v in row] for row in df.head(lim).rows()]
+        return {
+            "ok": True,
+            "engine": engine,
+            "matched_count": len(matched_files),
+            "sample_file": pathlib.Path(sample_path).name,
+            "columns": list(df.columns),
+            "dtypes": [str(dt) for dt in df.dtypes],
+            "rows": rows,
+        }
+    except Exception as exc:
+        return {"ok": False, "error": f"พรีวิวไฟล์ไม่สำเร็จ: {exc}"}
