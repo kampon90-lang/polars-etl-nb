@@ -14,7 +14,10 @@ import math
 import os
 import pathlib
 import re
+import signal
 import sys
+import _thread
+import threading
 import time
 import tokenize
 import traceback
@@ -74,6 +77,54 @@ except ImportError:
 PROTO_PREFIX = "__NB_JSON__:"
 PREVIEW_ROWS = 100
 MAX_STREAM_CHARS = 150_000
+
+_INTERRUPT_FILE = os.environ.get("NB_INTERRUPT_FILE", "").strip()
+_IS_EXECUTING = False
+
+
+def _cleanup_interrupt_file() -> None:
+    if _INTERRUPT_FILE and os.path.exists(_INTERRUPT_FILE):
+        try:
+            os.remove(_INTERRUPT_FILE)
+        except OSError:
+            pass
+
+
+def _handle_sigint(signum, frame):
+    if _IS_EXECUTING:
+        raise KeyboardInterrupt("หยุดการประมวลผลตามคำสั่งผู้ใช้ (Soft Interrupt)")
+
+
+try:
+    signal.signal(signal.SIGINT, _handle_sigint)
+except Exception:
+    pass
+
+
+def _start_interrupt_watcher() -> None:
+    if not _INTERRUPT_FILE:
+        return
+
+    def _watch_loop():
+        while True:
+            time.sleep(0.05)
+            if not _IS_EXECUTING:
+                continue
+            if os.path.exists(_INTERRUPT_FILE):
+                _cleanup_interrupt_file()
+                try:
+                    if os.name != "nt":
+                        os.kill(os.getpid(), signal.SIGINT)
+                    else:
+                        _thread.interrupt_main()
+                except Exception:
+                    try:
+                        _thread.interrupt_main()
+                    except Exception:
+                        pass
+
+    t = threading.Thread(target=_watch_loop, name="nb-interrupt-watcher", daemon=True)
+    t.start()
 
 
 class MapView:
@@ -1557,6 +1608,9 @@ def _execute_sql_cell(
     if not re.match(r"^[A-Za-z_]\w*$", target_var) or target_var in PROTECTED_KEYS:
         target_var = "sql_df"
 
+    global _IS_EXECUTING
+    _cleanup_interrupt_file()
+    _IS_EXECUTING = True
     try:
         ctx = pl.SQLContext()
         registered_tables = []
@@ -1608,6 +1662,20 @@ def _execute_sql_cell(
             "sql_var": target_var,
             "variables": list_user_variables(namespace),
         }
+    except KeyboardInterrupt:
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        return {
+            "ok": False,
+            "interrupted": True,
+            "execution_count": execution_count,
+            "elapsed_ms": elapsed_ms,
+            "stdout": "",
+            "stderr": "",
+            "error": "⏹ หยุดการประมวลผล SQL แล้ว (Soft Interrupt — ตัวแปรทั้งหมดในหน่วยความจำยังคงอยู่ครบ)",
+            "displays": [],
+            "result": {"kind": "none"},
+            "variables": list_user_variables(namespace),
+        }
     except BaseException:
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         tb_lines = traceback.format_exception(*sys.exc_info())
@@ -1623,6 +1691,9 @@ def _execute_sql_cell(
             "result": {"kind": "none"},
             "variables": list_user_variables(namespace),
         }
+    finally:
+        _IS_EXECUTING = False
+        _cleanup_interrupt_file()
 
 
 def execute_cell(
@@ -1633,7 +1704,7 @@ def execute_cell(
     sql_var: str = "sql_df",
     stream: bool = False,
 ) -> dict:
-    global _ACTIVE_DISPLAY_CTX
+    global _ACTIVE_DISPLAY_CTX, _IS_EXECUTING
     started = time.perf_counter()
 
     if (cell_type or "code").strip().lower() == "sql":
@@ -1659,6 +1730,8 @@ def execute_cell(
         "seq": 0,
     }
 
+    _cleanup_interrupt_file()
+    _IS_EXECUTING = True
     try:
         with contextlib.redirect_stdout(stdout_target), contextlib.redirect_stderr(stderr_target):
             tree = ast.parse(code, filename=f"<cell-{execution_count}>", mode="exec")
@@ -1730,6 +1803,29 @@ def execute_cell(
         if stream:
             send_json({"event": "done", "payload": final_payload})
         return final_payload
+    except KeyboardInterrupt:
+        if stream:
+            try:
+                stdout_target.flush()
+                stderr_target.flush()
+            except Exception:
+                pass
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        final_payload = {
+            "ok": False,
+            "interrupted": True,
+            "execution_count": execution_count,
+            "elapsed_ms": elapsed_ms,
+            "stdout": clip_stream_text(stdout_buf.getvalue()),
+            "stderr": clip_stream_text(stderr_buf.getvalue()),
+            "error": "⏹ หยุดการประมวลผลแล้ว (Soft Interrupt — ตัวแปรทั้งหมดในหน่วยความจำยังคงอยู่ครบ)",
+            "displays": display_outputs,
+            "result": {"kind": "none"},
+            "variables": list_user_variables(namespace),
+        }
+        if stream:
+            send_json({"event": "done", "payload": final_payload})
+        return final_payload
     except BaseException:
         if stream:
             try:
@@ -1755,6 +1851,8 @@ def execute_cell(
             send_json({"event": "done", "payload": final_payload})
         return final_payload
     finally:
+        _IS_EXECUTING = False
+        _cleanup_interrupt_file()
         _ACTIVE_DISPLAY_CTX = None
 
 
@@ -3251,10 +3349,12 @@ def export_dataframe_to_file(namespace: dict, var_name: str, fmt: str, out_path:
         else:
             return {"ok": False, "error": f"ตัวแปร '{var_name}' ไม่ใช่ตาราง DataFrame"}
         if fmt == "csv":
-            csv_text = df.write_csv()
-            with open(out_path, "wb") as fh:
-                fh.write(b"\xef\xbb\xbf")
-                fh.write(csv_text.encode("utf-8"))
+            try:
+                df.write_csv(out_path, include_bom=True)
+            except TypeError:
+                with open(out_path, "wb") as fh:
+                    fh.write(b"\xef\xbb\xbf")
+                    df.write_csv(fh)
         elif fmt == "parquet":
             df.write_parquet(out_path)
         elif fmt == "xlsx":
@@ -3284,6 +3384,7 @@ def export_dataframe_to_file(namespace: dict, var_name: str, fmt: str, out_path:
 
 
 def main() -> None:
+    _start_interrupt_watcher()
     namespace = make_base_namespace()
     execution_count = 0
 

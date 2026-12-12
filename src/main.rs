@@ -1,8 +1,9 @@
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, Multipart, Query, State},
-    http::{StatusCode, header},
+    extract::{DefaultBodyLimit, Multipart, Query, Request, State},
+    http::{HeaderValue, StatusCode, header},
+    middleware::{self, Next},
     response::{
         Html, IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
@@ -330,6 +331,172 @@ mod win32_dialog {
     }
 }
 
+#[cfg(windows)]
+fn fill_os_random(buf: &mut [u8]) -> bool {
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        fn BCryptGenRandom(
+            hAlgorithm: *mut core::ffi::c_void,
+            pbBuffer: *mut u8,
+            cbBuffer: u32,
+            dwFlags: u32,
+        ) -> i32;
+    }
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    status == 0
+}
+
+#[cfg(unix)]
+fn fill_os_random(buf: &mut [u8]) -> bool {
+    if let Ok(mut fh) = File::open("/dev/urandom") {
+        if fh.read_exact(buf).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(unix)]
+fn send_unix_sigint(pid: u32) {
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    const SIGINT: i32 = 2;
+    unsafe {
+        let _ = kill(pid as i32, SIGINT);
+    }
+}
+
+fn generate_session_token() -> String {
+    let mut bytes = [0u8; 32];
+    if !fill_os_random(&mut bytes) {
+        use std::collections::hash_map::RandomState;
+        use std::hash::{BuildHasher, Hasher};
+        let now_nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = std::process::id();
+        for chunk in bytes.chunks_mut(8) {
+            let mut h = RandomState::new().build_hasher();
+            h.write_u128(now_nanos);
+            h.write_u32(pid);
+            let v = h.finish().to_le_bytes();
+            let n = chunk.len().min(v.len());
+            chunk[..n].copy_from_slice(&v[..n]);
+        }
+    }
+    bytes_to_hex(&bytes)
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn is_allowed_local_host(host: &str, port: u16) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    h == format!("127.0.0.1:{port}")
+        || h == format!("localhost:{port}")
+        || h == format!("[::1]:{port}")
+        || (port == 80 && (h == "127.0.0.1" || h == "localhost" || h == "[::1]"))
+}
+
+fn is_allowed_local_origin(origin: &str, port: u16) -> bool {
+    let o = origin.trim().to_ascii_lowercase();
+    o == format!("http://127.0.0.1:{port}")
+        || o == format!("http://localhost:{port}")
+        || o == format!("http://[::1]:{port}")
+        || (port == 80 && (o == "http://127.0.0.1" || o == "http://localhost" || o == "http://[::1]"))
+}
+
+async fn security_guard_middleware(
+    State(state): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if let Some(host_val) = req.headers().get(header::HOST) {
+        let ok = host_val
+            .to_str()
+            .map(|s| is_allowed_local_host(s, state.bound_port))
+            .unwrap_or(false);
+        if !ok {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "ok": false, "error": "Forbidden host header" })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(sec_site) = req.headers().get("sec-fetch-site") {
+        if let Ok(s) = sec_site.to_str() {
+            if s.eq_ignore_ascii_case("cross-site") {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({ "ok": false, "error": "Cross-site request blocked" })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    if let Some(origin_val) = req.headers().get(header::ORIGIN) {
+        let ok = origin_val
+            .to_str()
+            .map(|s| is_allowed_local_origin(s, state.bound_port))
+            .unwrap_or(false);
+        if !ok {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "ok": false, "error": "Forbidden origin" })),
+            )
+                .into_response();
+        }
+    }
+
+    let path = req.uri().path().to_string();
+    if path.starts_with("/api/") {
+        let token_ok = req
+            .headers()
+            .get("x-nb-token")
+            .and_then(|v| v.to_str().ok())
+            .map(|tok| constant_time_eq(tok.as_bytes(), state.session_token.as_bytes()))
+            .unwrap_or(false);
+        if !token_ok {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "ok": false,
+                    "error": "Session Token ไม่ถูกต้องหรือหมดอายุ — กรุณารีเฟรชหน้าเบราว์เซอร์ (F5)"
+                })),
+            )
+                .into_response();
+        }
+    }
+
+    let mut resp = next.run(req).await;
+    if path == "/" || path.starts_with("/api/") {
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    resp
+}
+
 struct SseChannelStream {
     rx: mpsc::UnboundedReceiver<Result<Event, Infallible>>,
 }
@@ -348,10 +515,22 @@ struct PythonWorker {
     stdin: ChildStdin,
     stdout_lines: Lines<BufReader<ChildStdout>>,
     polars_version: String,
+    interrupt_file: PathBuf,
 }
 
 impl PythonWorker {
-    async fn spawn(python_bin: &Path, worker_script: &Path) -> Result<Self, String> {
+    async fn spawn(
+        python_bin: &Path,
+        worker_script: &Path,
+        runtime_dir: &Path,
+    ) -> Result<Self, String> {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let interrupt_file = runtime_dir.join(format!(".nb_interrupt_{stamp}.flag"));
+        let _ = fs::remove_file(&interrupt_file);
+
         let mut cmd = Command::new(python_bin);
         cmd.arg("-I")
             .arg("-X")
@@ -363,6 +542,7 @@ impl PythonWorker {
             .env("PYTHONUTF8", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .env("PYTHONNOUSERSITE", "1")
+            .env("NB_INTERRUPT_FILE", &interrupt_file)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -415,6 +595,7 @@ impl PythonWorker {
             stdin,
             stdout_lines,
             polars_version,
+            interrupt_file,
         })
     }
 
@@ -462,6 +643,7 @@ impl PythonWorker {
     }
 
     async fn shutdown(&mut self) {
+        let _ = fs::remove_file(&self.interrupt_file);
         let _ = self.child.kill().await;
         let _ = self.child.wait().await;
     }
@@ -486,20 +668,32 @@ async fn read_protocol_json(
 struct AppState {
     runtime_dir: PathBuf,
     workspace_dir: PathBuf,
+    autosave_file: PathBuf,
     python_bin: PathBuf,
     worker_script: PathBuf,
+    session_token: String,
+    bound_port: u16,
     worker: TokioMutex<Option<PythonWorker>>,
     active_pid: StdMutex<Option<u32>>,
+    active_interrupt_file: StdMutex<Option<PathBuf>>,
     interrupted: AtomicBool,
     sys: StdMutex<System>,
 }
 
 impl AppState {
+    fn clear_stale_interrupt_flag(&self) {
+        if let Some(ref p) = *self.active_interrupt_file.lock().unwrap() {
+            let _ = fs::remove_file(p);
+        }
+    }
+
     async fn send_worker_action(&self, payload: Value) -> Result<Value, String> {
         let mut guard = self.worker.lock().await;
         if guard.is_none() {
-            let w = PythonWorker::spawn(&self.python_bin, &self.worker_script).await?;
+            let w = PythonWorker::spawn(&self.python_bin, &self.worker_script, &self.runtime_dir)
+                .await?;
             *self.active_pid.lock().unwrap() = w.pid;
+            *self.active_interrupt_file.lock().unwrap() = Some(w.interrupt_file.clone());
             *guard = Some(w);
         }
 
@@ -509,6 +703,7 @@ impl AppState {
                 dead.shutdown().await;
             }
             *self.active_pid.lock().unwrap() = None;
+            *self.active_interrupt_file.lock().unwrap() = None;
         }
         res
     }
@@ -596,6 +791,12 @@ struct ExportRequest {
 #[derive(Deserialize)]
 struct FsQuery {
     path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct InterruptRequest {
+    #[serde(default)]
+    force: bool,
 }
 
 #[derive(Serialize)]
@@ -856,8 +1057,9 @@ fn prepare_embedded_runtime() -> Result<(PathBuf, PathBuf, PathBuf), String> {
     Ok((runtime_dir, python_bin, worker_script))
 }
 
-async fn index_handler() -> impl IntoResponse {
-    Html(INDEX_HTML)
+async fn index_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let rendered = INDEX_HTML.replace("__NB_SESSION_TOKEN__", &state.session_token);
+    Html(rendered)
 }
 
 async fn codemirror_css_handler() -> impl IntoResponse {
@@ -992,6 +1194,7 @@ async fn run_handler(
     Json(req): Json<CodeRequest>,
 ) -> impl IntoResponse {
     state.interrupted.store(false, Ordering::SeqCst);
+    state.clear_stale_interrupt_flag();
 
     match state
         .send_worker_action(json!({
@@ -1008,10 +1211,15 @@ async fn run_handler(
             let was_interrupted = state.interrupted.swap(false, Ordering::SeqCst);
             let mut guard = state.worker.lock().await;
             if guard.is_none() {
-                if let Ok(new_w) =
-                    PythonWorker::spawn(&state.python_bin, &state.worker_script).await
+                if let Ok(new_w) = PythonWorker::spawn(
+                    &state.python_bin,
+                    &state.worker_script,
+                    &state.runtime_dir,
+                )
+                .await
                 {
                     *state.active_pid.lock().unwrap() = new_w.pid;
+                    *state.active_interrupt_file.lock().unwrap() = Some(new_w.interrupt_file.clone());
                     *guard = Some(new_w);
                 }
             }
@@ -1044,6 +1252,7 @@ async fn run_stream_handler(
     Json(req): Json<CodeRequest>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     state.interrupted.store(false, Ordering::SeqCst);
+    state.clear_stale_interrupt_flag();
     let (tx, rx) = mpsc::unbounded_channel::<Result<Event, Infallible>>();
     let payload = json!({
         "action": "run",
@@ -1056,9 +1265,12 @@ async fn run_stream_handler(
     tokio::spawn(async move {
         let mut guard = state.worker.lock().await;
         if guard.is_none() {
-            match PythonWorker::spawn(&state.python_bin, &state.worker_script).await {
+            match PythonWorker::spawn(&state.python_bin, &state.worker_script, &state.runtime_dir)
+                .await
+            {
                 Ok(w) => {
                     *state.active_pid.lock().unwrap() = w.pid;
+                    *state.active_interrupt_file.lock().unwrap() = Some(w.interrupt_file.clone());
                     *guard = Some(w);
                 }
                 Err(err) => {
@@ -1105,10 +1317,18 @@ async fn run_stream_handler(
                 dead.shutdown().await;
             }
             *state.active_pid.lock().unwrap() = None;
+            *state.active_interrupt_file.lock().unwrap() = None;
 
             let was_interrupted = state.interrupted.swap(false, Ordering::SeqCst);
-            if let Ok(new_w) = PythonWorker::spawn(&state.python_bin, &state.worker_script).await {
+            if let Ok(new_w) = PythonWorker::spawn(
+                &state.python_bin,
+                &state.worker_script,
+                &state.runtime_dir,
+            )
+            .await
+            {
                 *state.active_pid.lock().unwrap() = new_w.pid;
+                *state.active_interrupt_file.lock().unwrap() = Some(new_w.interrupt_file.clone());
                 *guard = Some(new_w);
             }
 
@@ -1188,9 +1408,38 @@ async fn table_profile_handler(
     }
 }
 
-async fn interrupt_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+async fn interrupt_handler(
+    State(state): State<Arc<AppState>>,
+    body: Bytes,
+) -> impl IntoResponse {
+    let force = serde_json::from_slice::<InterruptRequest>(&body)
+        .map(|r| r.force)
+        .unwrap_or(false);
+
+    if !force {
+        let mut signaled = false;
+        if let Some(ref flag_path) = *state.active_interrupt_file.lock().unwrap() {
+            if fs::write(flag_path, b"1").is_ok() {
+                signaled = true;
+            }
+        }
+        #[cfg(unix)]
+        {
+            if let Some(pid_u32) = *state.active_pid.lock().unwrap() {
+                send_unix_sigint(pid_u32);
+                signaled = true;
+            }
+        }
+        if signaled {
+            return Json(json!({ "ok": true, "mode": "soft" }));
+        }
+    }
+
     state.interrupted.store(true, Ordering::SeqCst);
     let pid_opt = state.active_pid.lock().unwrap().take();
+    if let Some(flag_path) = state.active_interrupt_file.lock().unwrap().take() {
+        let _ = fs::remove_file(flag_path);
+    }
 
     if let Some(pid_u32) = pid_opt {
         {
@@ -1214,7 +1463,74 @@ async fn interrupt_handler(State(state): State<Arc<AppState>>) -> impl IntoRespo
         }
     }
 
-    Json(json!({ "ok": true }))
+    Json(json!({ "ok": true, "mode": "hard" }))
+}
+
+async fn get_draft_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let path_str = strip_windows_unc(&state.autosave_file);
+    match fs::read_to_string(&state.autosave_file) {
+        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+            Ok(draft) => (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "draft": draft, "path": path_str })),
+            ),
+            Err(_) => (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "draft": Value::Null, "path": path_str })),
+            ),
+        },
+        Err(_) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "draft": Value::Null, "path": path_str })),
+        ),
+    }
+}
+
+async fn save_draft_handler(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<Value>,
+) -> impl IntoResponse {
+    if let Some(parent) = state.autosave_file.parent() {
+        if let Err(e) = fs::create_dir_all(parent) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": format!("สร้างโฟลเดอร์ autosave ไม่สำเร็จ: {e}") })),
+            );
+        }
+    }
+
+    let serialized = match serde_json::to_string(&payload) {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("แปลงข้อมูล draft ไม่สำเร็จ: {e}") })),
+            );
+        }
+    };
+
+    let tmp_path = state.autosave_file.with_extension("json.tmp");
+    if let Err(e) = fs::write(&tmp_path, serialized.as_bytes()) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": format!("เขียนไฟล์ draft ไม่สำเร็จ: {e}") })),
+        );
+    }
+
+    if fs::rename(&tmp_path, &state.autosave_file).is_err() {
+        let _ = fs::remove_file(&tmp_path);
+        if let Err(e) = fs::write(&state.autosave_file, serialized.as_bytes()) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": format!("บันทึกไฟล์ draft ไม่สำเร็จ: {e}") })),
+            );
+        }
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "path": strip_windows_unc(&state.autosave_file) })),
+    )
 }
 
 async fn format_handler(
@@ -1325,11 +1641,13 @@ async fn reset_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse 
         existing.shutdown().await;
     }
     *state.active_pid.lock().unwrap() = None;
+    *state.active_interrupt_file.lock().unwrap() = None;
 
-    match PythonWorker::spawn(&state.python_bin, &state.worker_script).await {
+    match PythonWorker::spawn(&state.python_bin, &state.worker_script, &state.runtime_dir).await {
         Ok(new_worker) => {
             let ver = new_worker.polars_version.clone();
             *state.active_pid.lock().unwrap() = new_worker.pid;
+            *state.active_interrupt_file.lock().unwrap() = Some(new_worker.interrupt_file.clone());
             *guard = Some(new_worker);
             (
                 StatusCode::OK,
@@ -2514,7 +2832,24 @@ async fn main() {
         .join("workspace_data");
     let _ = fs::create_dir_all(&workspace_dir);
 
-    let initial_worker = match PythonWorker::spawn(&python_bin, &worker_script).await {
+    let listener = match bind_local_server().await {
+        Ok(l) => l,
+        Err(err) => {
+            eprintln!("{err}");
+            std::process::exit(1);
+        }
+    };
+    let local_addr = listener.local_addr().expect("อ่าน local_addr ไม่สำเร็จ");
+    let bound_port = local_addr.port();
+
+    let autosave_dir = cache_base_dir()
+        .unwrap_or_else(|_| runtime_dir.clone())
+        .join("polars-etl-notebook");
+    let _ = fs::create_dir_all(&autosave_dir);
+    let autosave_file = autosave_dir.join("autosave_draft.json");
+
+    let initial_worker = match PythonWorker::spawn(&python_bin, &worker_script, &runtime_dir).await
+    {
         Ok(worker) => {
             println!(
                 "เริ่มต้น Persistent Python Kernel สำเร็จ (Polars v{})",
@@ -2529,6 +2864,9 @@ async fn main() {
     };
 
     let initial_pid = initial_worker.as_ref().and_then(|w| w.pid);
+    let initial_interrupt_file = initial_worker.as_ref().map(|w| w.interrupt_file.clone());
+    let session_token = generate_session_token();
+
     let mut sys = System::new_all().expect("ไม่สามารถเริ่มต้นระบบอ่านค่า CPU/RAM ได้");
     sys.refresh_cpu_all();
     sys.refresh_memory();
@@ -2536,10 +2874,14 @@ async fn main() {
     let state = Arc::new(AppState {
         runtime_dir,
         workspace_dir,
+        autosave_file,
         python_bin,
         worker_script,
+        session_token,
+        bound_port,
         worker: TokioMutex::new(initial_worker),
         active_pid: StdMutex::new(initial_pid),
+        active_interrupt_file: StdMutex::new(initial_interrupt_file),
         interrupted: AtomicBool::new(false),
         sys: StdMutex::new(sys),
     });
@@ -2555,6 +2897,12 @@ async fn main() {
         .route("/vendor/leaflet.css", get(leaflet_css_handler))
         .route("/vendor/leaflet-heat.js", get(leaflet_heat_js_handler))
         .route("/api/system", get(system_status_handler))
+        .route(
+            "/api/draft",
+            get(get_draft_handler)
+                .post(save_draft_handler)
+                .layer(DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
         .route("/api/run", post(run_handler))
         .route("/api/run-stream", post(run_stream_handler))
         .route("/api/table/query", post(table_query_handler))
@@ -2584,17 +2932,11 @@ async fn main() {
         )
         .route("/api/excel-sheets", post(excel_sheets_handler))
         .route("/api/export", post(export_handler))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security_guard_middleware,
+        ))
         .with_state(state.clone());
-
-    let listener = match bind_local_server().await {
-        Ok(l) => l,
-        Err(err) => {
-            eprintln!("{err}");
-            std::process::exit(1);
-        }
-    };
-
-    let local_addr = listener.local_addr().expect("อ่าน local_addr ไม่สำเร็จ");
     let url = format!("http://{local_addr}");
     println!("======================================================");
     println!("Polars ETL Notebook พร้อมใช้งานที่: {url}");
